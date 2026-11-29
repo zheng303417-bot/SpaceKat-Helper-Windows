@@ -250,7 +250,8 @@ namespace SpaceKatMonitor
                     CancelLearning("已取消学习。");
                     args.Handled = true;
                 }
-                if ((_mouseEnabled || _joystick.Enabled || NavigationEnabled || _navigationStartupPending) && args.Key == Key.Escape)
+                if (args.Key == Key.Escape && (_mouseEnabled || _joystick.Enabled || NavigationEnabled ||
+                    _navigationStartupPending || _calibrationRecorder != null))
                 {
                     StopNavigation("已按 Esc 停止 3D 导航。");
                     StopMouseControl("已按 Esc 停止鼠标模拟。");
@@ -746,11 +747,8 @@ namespace SpaceKatMonitor
                 if (!_demo)
                 {
                     _lastAxisSeconds = _mouseClock.Elapsed.TotalSeconds;
-                    if (NavigationEnabled)
-                    {
-                        _navigationSample = NavigationBridge.GetTickCount64();
-                        if (_activeNavigation == NavigationTarget.SolidWorks) PublishNavigation();
-                    }
+                    ObserveCalibration(_lastAxisSeconds);
+                    if (NavigationEnabled) AcceptNavigationAxes(_lastAxisSeconds);
                     if (_mouseEnabled)
                     {
                         _mouseSession.ObserveXY(_lastAxisSeconds);
@@ -904,7 +902,8 @@ namespace SpaceKatMonitor
             _mouseStatus.Foreground = _mouseEnabled ? Live : Muted;
             bool pendingRelease = _mouseOutput != null && _mouseOutput.HasPendingRelease;
             _globalStop.IsEnabled = _mouseEnabled || pendingRelease || _joystick.Enabled || NavigationEnabled ||
-                _navigationStartupPending || NavigationReleasePending || _gamepadOutput.HasPendingStop;
+                _navigationStartupPending || NavigationReleasePending || _gamepadOutput.HasPendingStop ||
+                _calibrationRecorder != null;
             _globalStop.Content = _gamepadOutput.HasPendingStop || NavigationReleasePending ? "重试停止输出" : !_mouseEnabled && pendingRelease ? "重试释放按键" : "停止并释放";
             _globalMouseStatus.Text = _gamepadOutput.HasPendingStop ? "虚拟手柄待停止" : _joystick.Enabled ? (_gamepadOutput.IsConnected ? "虚拟手柄已开启" : "摇杆预览已开启") : pendingRelease && !_mouseEnabled ? "鼠标按键待释放"
                 : NavigationReleasePending ? "导航按键待释放"

@@ -32,7 +32,7 @@ namespace SpaceKatMonitor
                         + MouseMotionTests.Run() + MouseOutputTests.Run() + MouseControlSessionTests.Run() + MouseButtonTests.Run() + CubeMotionTests.Run()
                         + RightStickTests.Run() + VirtualGamepadOutputTests.Run() + JoystickSettingsTests.Run()
                         + MouseWheelTests.Run() + MouseWheelSettingsTests.Run() + DominantAxisFilterTests.Run()
-                        + BatteryTests.Run() + GamepadButtonTests.Run() + NavigationBridgeTests.Run() + ButtonLayoutTests.Run());
+                        + BatteryTests.Run() + GamepadButtonTests.Run() + NavigationBridgeTests.Run() + NavigationCoreTests.Run() + ButtonLayoutTests.Run());
                     return 0;
                 }
                 if (Array.IndexOf(args, "--gamepad-probe") >= 0)

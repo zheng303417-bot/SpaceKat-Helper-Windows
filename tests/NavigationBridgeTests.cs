@@ -10,10 +10,7 @@ namespace SpaceKatMonitor
     {
         internal static string Run()
         {
-            float[] axes = new float[6];
-            NavigationBridge.Shape(new short[] { 512, -512, 15, 512, -512, Int16.MinValue }, 16, 1 << 4, 2, 1.5, axes);
-            Require(axes[0] == 2 && axes[1] == -2 && axes[2] == 0 && axes[3] == 1.5f && axes[4] == 1.5f && axes[5] == -1.5f,
-                "六轴并行处理、死区、反转及限幅");
+            float[] axes = { 2, -2, 0, 1.5f, 1.5f, -1.5f };
             string name = @"Local\SpaceKat.Navigation.test." + Guid.NewGuid().ToString("N");
             using (var writer = new NavigationBridge(name))
             using (var map = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read))
@@ -35,14 +32,11 @@ namespace SpaceKatMonitor
             CheckPackage(NavigationTarget.FreeCAD, "SpaceKatNavigation-FreeCAD/", "SpaceKatNavigation.FCMacro", "spacekat_bridge.py");
             CheckPackage(NavigationTarget.Rhino, "SpaceKatNavigation-Rhino/", "SpaceKatNavigation.py", "spacekat_bridge.py");
             CheckPackage(NavigationTarget.FusionNative, "SpaceKatFusion/", "SpaceKatFusion.py", "SpaceKatFusion.manifest", "camera.py");
-            NavigationBridge.Shape(new short[] { 512, 0, 0, 512, 0, 0 }, 16, 0, .01, .01, axes);
-            Require(axes[0] == .01f && axes[3] == .01f, "0.01× 最低倍率保留平移和旋转输入");
             VerifySolidWorksRotation(new Vector3D(1, 0, 0), new Vector3D(0, 1, 0), new Vector3D(0, 0, 1));
             VerifySolidWorksRotation(new Vector3D(-1, 0, 0), new Vector3D(0, 1, 0), new Vector3D(0, 0, -1));
             VerifySolidWorksRotation(new Vector3D(0, 1, 0), new Vector3D(0, 0, 1), new Vector3D(1, 0, 0));
             VerifySolidWorksRotation(new Vector3D(0, 0, 1), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
-            VerifySolidWorksPrecision();
-            return "3D navigation: 6 axes, 0.01x sensitivity, local transport, expiry, stop and four add-in packages passed.\r\n" +
+            return "3D navigation: local transport, expiry, stop and four add-in packages passed.\r\n" +
                 "SOLIDWORKS rotation: forward and backward pitch, yaw and roll through 360 degrees, preserving orbit center and scale.\r\n";
         }
 
@@ -73,15 +67,6 @@ namespace SpaceKatMonitor
                     new Vector3D(offset[0], offset[1], offset[2]);
                 Require((projected - pivot).Length < 1e-10 && basis[12] == 1, "SOLIDWORKS 旋转中心和缩放保持稳定");
             }
-        }
-
-        private static void VerifySolidWorksPrecision()
-        {
-            float[] axes = { .06f, -.08f, 0, 0, .3f, 0 };
-            SolidWorksNavigationOutput.ApplyPrecisionCurve(axes, .5, .3);
-            Require(Math.Abs(axes[0] - .0336f) < 1e-6 && Math.Abs(axes[1] + .0448f) < 1e-6 &&
-                axes[2] == 0 && axes[3] == 0 && axes[4] == .3f && axes[5] == 0,
-                "SOLIDWORKS 小幅输入降速并保留方向，满幅输入和回中保持原值");
         }
 
         private static void CheckPackage(NavigationTarget target, string path, params string[] files)

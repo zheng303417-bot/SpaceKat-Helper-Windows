@@ -17,6 +17,14 @@ namespace SpaceKatMonitor
         private ComboBox _navigationTarget;
         private TextBlock _navigationStatus, _navigationInstructions, _navigationValues;
         private Slider _navigationLinear, _navigationAngular, _navigationDeadZone;
+        private Slider _navigationCurve, _navigationSmoothing, _navigationCrossTalk;
+        private TextBlock _navigationCurveLabel, _navigationSmoothingLabel, _navigationCrossTalkLabel;
+        private Button _navigationCalibrate, _navigationCalibrationReset;
+        private TextBlock _navigationCalibrationText;
+        private readonly NavigationCore _navigationCore = new NavigationCore();
+        private readonly NavigationFeel _navigationFeel = new NavigationFeel();
+        private CalibrationRecorder _calibrationRecorder;
+        private string _calibrationMessage;
         private CheckBox[] _navigationInvert;
         private readonly ComboBox[] _navigationButtonPickers = new ComboBox[4];
         private readonly Button[] _navigationLearnButtons = new Button[4];
@@ -64,6 +72,17 @@ namespace SpaceKatMonitor
             _navigationLinear = Find<Slider>("NavigationLinear");
             _navigationAngular = Find<Slider>("NavigationAngular");
             _navigationDeadZone = Find<Slider>("NavigationDeadZone");
+            _navigationCurve = Find<Slider>("NavigationCurve");
+            _navigationSmoothing = Find<Slider>("NavigationSmoothing");
+            _navigationCrossTalk = Find<Slider>("NavigationCrossTalk");
+            _navigationCurveLabel = Find<TextBlock>("NavigationCurveLabel");
+            _navigationSmoothingLabel = Find<TextBlock>("NavigationSmoothingLabel");
+            _navigationCrossTalkLabel = Find<TextBlock>("NavigationCrossTalkLabel");
+            _navigationCalibrate = Find<Button>("NavigationCalibrateButton");
+            _navigationCalibrationReset = Find<Button>("NavigationCalibrationResetButton");
+            _navigationCalibrationText = Find<TextBlock>("NavigationCalibrationText");
+            _navigationCalibrate.Click += delegate { ToggleCalibration(); };
+            _navigationCalibrationReset.Click += delegate { ResetCalibration(); };
             _navigationInvert = new[] { Find<CheckBox>("NavInvertX"), Find<CheckBox>("NavInvertY"), Find<CheckBox>("NavInvertZ"),
                 Find<CheckBox>("NavInvertRx"), Find<CheckBox>("NavInvertRy"), Find<CheckBox>("NavInvertRz") };
             InitializeNavigationButtons();
@@ -78,12 +97,18 @@ namespace SpaceKatMonitor
             InitializeNavigationTargetTiles();
             _navigationTarget.SelectedValue = NavigationTarget.Global.ToString();
             LoadNavigationSettings();
+            LoadNavigationFeel();
+            LoadCalibration();
             LoadFusionButtonSettings();
             _navigationExport.Click += delegate { ExportNavigationAddIn(); };
             _navigationLinear.ValueChanged += delegate { UpdateNavigationValues(); };
             _navigationAngular.ValueChanged += delegate { UpdateNavigationValues(); };
             _navigationDeadZone.ValueChanged += delegate { UpdateNavigationValues(); };
+            _navigationCurve.ValueChanged += delegate { UpdateNavigationValues(); };
+            _navigationSmoothing.ValueChanged += delegate { UpdateNavigationValues(); };
+            _navigationCrossTalk.ValueChanged += delegate { UpdateNavigationValues(); };
             UpdateNavigationValues();
+            RenderCalibration();
         }
 
         // The target software is the first decision on this page, so it is laid
@@ -255,6 +280,11 @@ namespace SpaceKatMonitor
         {
             if (_demo || _selected == null || _input == null || _mouseOutput == null || _currentPage != "navigation") return;
             _navigationStartupPending = false;
+            if (_calibrationRecorder != null)
+            {
+                _navigationMessage = "正在校准量程。请先点“完成校准”，再开启导航。";
+                return;
+            }
             StopMouseControl("已切换为 3D 导航。");
             StopJoystick("已切换为 3D 导航。");
             if (_gamepadOutput.HasPendingStop || _mouseOutput.HasPendingRelease || !TryReleaseGlobalNavigation())
@@ -273,7 +303,7 @@ namespace SpaceKatMonitor
                 NavigationTarget target = SelectedNavigationTarget;
                 if (UsesNavigationBridge(target) && _navigationBridge == null)
                     _navigationBridge = new NavigationBridge();
-                _navigationSample = 0;
+                ResetNavigationInput();
                 _activeNavigation = target;
                 if (target == NavigationTarget.FusionNative) _fusionNativeNavigation.EnsureStarted();
                 PublishNavigation();
@@ -286,6 +316,26 @@ namespace SpaceKatMonitor
             }
         }
 
+        private void AcceptNavigationAxes(double time)
+        {
+            try
+            {
+                if (!HasFreshNavigationInput()) ResetNavigationInput();
+                _navigationCore.Process(_axes, time, (int)_navigationDeadZone.Value, NavigationInvertMask(),
+                    _navigationLinear.Value, _navigationAngular.Value, _navigationFeel, _navigationAxes);
+                _navigationSample = NavigationBridge.GetTickCount64();
+                if (_activeNavigation == NavigationTarget.SolidWorks) PublishNavigation();
+            }
+            catch (Exception error) { StopNavigation("3D 导航输出已停止：" + error.Message); }
+        }
+
+        private void ResetNavigationInput()
+        {
+            _navigationSample = 0;
+            Array.Clear(_navigationAxes, 0, _navigationAxes.Length);
+            _navigationCore.Reset();
+        }
+
         private void PublishNavigation()
         {
             if (!NavigationEnabled) return;
@@ -296,16 +346,12 @@ namespace SpaceKatMonitor
             }
             try
             {
-                double linear = _navigationLinear.Value, angular = _navigationAngular.Value;
-                NavigationBridge.Shape(_axes, (int)_navigationDeadZone.Value, NavigationInvertMask(),
-                    linear, angular, _navigationAxes);
+                bool fresh = HasFreshNavigationInput();
+                if (!fresh && _navigationSample != 0) ResetNavigationInput();
                 if (_activeNavigation == NavigationTarget.Global)
-                    _globalNavigation.Update(_navigationAxes, HasFreshNavigationInput(), _navigationLinear.Value);
+                    _globalNavigation.Update(_navigationAxes, fresh, _navigationLinear.Value);
                 else if (_activeNavigation == NavigationTarget.SolidWorks)
-                {
-                    SolidWorksNavigationOutput.ApplyPrecisionCurve(_navigationAxes, linear, angular);
                     _solidWorksNavigation.Publish(_navigationSample, _navigationAxes);
-                }
                 else if (_activeNavigation == NavigationTarget.FusionNative)
                     _fusionNativeNavigation.Publish(_navigationSample, _navigationAxes);
                 else
@@ -317,9 +363,14 @@ namespace SpaceKatMonitor
         private void StopNavigation(string reason, bool keepStartupRequest = false)
         {
             if (!keepStartupRequest) _navigationStartupPending = false;
+            if (_calibrationRecorder != null)
+            {
+                _calibrationRecorder = null;
+                _calibrationMessage = "已取消校准，继续使用原有数据。";
+            }
             NavigationTarget previous = _activeNavigation;
             _activeNavigation = NavigationTarget.None;
-            _navigationSample = 0;
+            ResetNavigationInput();
             if (_navigationTimer != null) _navigationTimer.Stop();
             if (previous == NavigationTarget.Global || NavigationReleasePending)
                 _globalNavigation.Stop();
@@ -378,7 +429,7 @@ namespace SpaceKatMonitor
             bool global = target == NavigationTarget.Global;
             bool solidWorks = target == NavigationTarget.SolidWorks;
             bool fusionNative = target == NavigationTarget.FusionNative;
-            _navigationToggle.IsEnabled = !_demo && (_navigationStartupPending ||
+            _navigationToggle.IsEnabled = !_demo && _calibrationRecorder == null && (_navigationStartupPending ||
                 (_selected != null && (NavigationEnabled || !NavigationReleasePending)));
             _navigationToggle.Content = NavigationEnabled || _navigationStartupPending ? "停止导航" : "开启导航";
             SetRunButton(_navigationToggle, NavigationEnabled || _navigationStartupPending);
@@ -406,6 +457,110 @@ namespace SpaceKatMonitor
             _navigationStatus.Text = status;
             _navigationStatus.Foreground = NavigationReleasePending ? Warn : NavigationEnabled ? Live : Muted;
             RenderNavigationButtonMapping();
+            RenderCalibration();
+        }
+
+        private void ToggleCalibration()
+        {
+            if (_calibrationRecorder != null)
+            {
+                FinishCalibration();
+                return;
+            }
+            if (_demo || _selected == null || _input == null || _currentPage != "navigation")
+            {
+                _calibrationMessage = "请先连接设备再校准。";
+                RenderCalibration();
+                return;
+            }
+            // The cap is pushed to its ends while calibrating, so it must not move a CAD view.
+            StopNavigation("已暂停 3D 导航，正在校准量程。");
+            StopMouseControl("已暂停鼠标模拟，准备校准量程。");
+            StopJoystick("已暂停摇杆模拟，准备校准量程。");
+            if (_gamepadOutput.HasPendingStop || (_mouseOutput != null && _mouseOutput.HasPendingRelease) ||
+                !TryReleaseGlobalNavigation())
+            {
+                _calibrationMessage = "有输出待释放。请先点击左侧停止按钮再校准。";
+                Render(DateTime.UtcNow);
+                return;
+            }
+            _calibrationRecorder = new CalibrationRecorder();
+            _calibrationMessage = null;
+            Render(DateTime.UtcNow);
+        }
+
+        private void ObserveCalibration(double time)
+        {
+            if (_calibrationRecorder != null && _calibrationRecorder.Observe(_axes, time))
+                RenderCalibration();
+        }
+
+        private void FinishCalibration()
+        {
+            if (_demo || _selected == null || _currentPage != "navigation")
+            {
+                StopNavigation("校准已停止。");
+                Render(DateTime.UtcNow);
+                return;
+            }
+            string missing;
+            AxisCalibration result = _calibrationRecorder.Finish(out missing);
+            _calibrationRecorder = null;
+            if (result == null) _calibrationMessage = "已取消校准。记录零点需要连续 1.5 秒的稳定数据，当前继续使用原有校准。";
+            else
+            {
+                _navigationCore.Calibration = result;
+                try
+                {
+                    ConfigurationProfiles.WriteText(CalibrationPath, result.Serialize());
+                    _calibrationMessage = missing == null ? "已校准六个轴的零点和两个方向的量程。" :
+                        "已校准。没有推到底的方向沿用反方向或默认量程：" + missing + "。";
+                }
+                catch (Exception error)
+                {
+                    if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                    _calibrationMessage = "已在本次运行中使用新校准，但无法保存：" + error.Message;
+                }
+            }
+            Render(DateTime.UtcNow);
+        }
+
+        private void ResetCalibration()
+        {
+            if (_demo || _calibrationRecorder != null) return;
+            StopNavigation("已暂停 3D 导航，校准已重置。");
+            _navigationCore.Calibration = new AxisCalibration();
+            try
+            {
+                ConfigurationProfiles.WriteText(CalibrationPath, _navigationCore.Calibration.Serialize());
+                _calibrationMessage = "已恢复默认：零点为 0，各方向量程 512。";
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                _calibrationMessage = "本次运行已恢复默认，保存失败：" + error.Message;
+            }
+            Render(DateTime.UtcNow);
+        }
+
+        private void RenderCalibration()
+        {
+            if (_navigationCalibrate == null) return;
+            CalibrationRecorder recorder = _calibrationRecorder;
+            _navigationCalibrate.Content = recorder != null ? "完成校准" : "校准量程";
+            _navigationCalibrate.IsEnabled = !_demo && _selected != null && _input != null;
+            _navigationCalibrationReset.IsEnabled = !_demo && recorder == null;
+            string text;
+            if (recorder != null && recorder.Stage == CalibrationStage.Rest)
+                text = "第 1 步：松开摇杆，保持静止约 2 秒，记录零点……";
+            else if (recorder != null)
+                text = "第 2 步：把每个轴往两个方向推到底、拧到底。已覆盖 " + recorder.Covered +
+                    "/12 个方向。做完点“完成校准”。";
+            else
+                text = _calibrationMessage ?? (_navigationCore.Calibration.IsDefault ?
+                    "使用默认量程。校准后，每个轴推到底都能达到满速，静止零点也更准。" : "正在使用你的校准数据。");
+            _navigationCalibrationText.Text = text;
+            _navigationCalibrationText.Foreground = recorder != null ? Live : Muted;
         }
 
         private void UpdateNavigationInstructions()
@@ -471,6 +626,42 @@ namespace SpaceKatMonitor
             _navigationValues.Text = String.Format(CultureInfo.InvariantCulture,
                 "平移与缩放 {0:0.00}×   ·   旋转 {1:0.00}×   ·   死区 {2:0}/512",
                 _navigationLinear.Value, _navigationAngular.Value, _navigationDeadZone.Value);
+            _navigationFeel.Curve = _navigationCurve.Value / 100;
+            _navigationFeel.Smoothing = _navigationSmoothing.Value / 100;
+            _navigationFeel.CrossTalk = _navigationCrossTalk.Value / 100;
+            _navigationCurveLabel.Text = "细腻度  " + _navigationCurve.Value.ToString("0", CultureInfo.InvariantCulture);
+            _navigationSmoothingLabel.Text = "平滑度  " + _navigationSmoothing.Value.ToString("0", CultureInfo.InvariantCulture);
+            _navigationCrossTalkLabel.Text = "防串扰  " + (_navigationCrossTalk.Value == 0 ? "关" :
+                _navigationCrossTalk.Value.ToString("0", CultureInfo.InvariantCulture));
+        }
+
+        private string NavigationFeelPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, NavigationFeel.FileName); } }
+        private string CalibrationPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, AxisCalibration.FileName); } }
+
+        private void LoadNavigationFeel()
+        {
+            try
+            {
+                NavigationFeel feel;
+                if (!NavigationFeel.TryParse(File.ReadAllText(NavigationFeelPath), out feel)) return;
+                _navigationCurve.Value = Math.Round(feel.Curve * 100);
+                _navigationSmoothing.Value = Math.Round(feel.Smoothing * 100);
+                _navigationCrossTalk.Value = Math.Round(feel.CrossTalk * 100);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private void LoadCalibration()
+        {
+            try
+            {
+                AxisCalibration calibration;
+                if (AxisCalibration.TryParse(File.ReadAllText(CalibrationPath), out calibration))
+                    _navigationCore.Calibration = calibration;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private string NavigationSettingsPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "navigation-settings.txt"); } }
@@ -531,6 +722,9 @@ namespace SpaceKatMonitor
                     (int)SelectedNavigationTarget - 1, _navigationLinear.Value, _navigationAngular.Value,
                     (int)_navigationDeadZone.Value, NavigationInvertMask()));
             }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            try { ConfigurationProfiles.WriteText(NavigationFeelPath, _navigationFeel.Serialize()); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             try

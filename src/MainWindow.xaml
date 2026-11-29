@@ -1384,7 +1384,24 @@
                   <StackPanel Grid.Column="2"><TextBlock Text="旋转" Style="{StaticResource FieldLabel}"/><Slider x:Name="NavigationAngular" Minimum="0.01" Maximum="3" Value="0.35" TickFrequency="0.01" SmallChange="0.01" LargeChange="0.05" IsSnapToTickEnabled="True" AutomationProperties.Name="旋转速度"/></StackPanel>
                   <StackPanel Grid.Column="4"><TextBlock Text="回中死区" Style="{StaticResource FieldLabel}"/><Slider x:Name="NavigationDeadZone" Minimum="0" Maximum="100" Value="16" TickFrequency="1" IsSnapToTickEnabled="True" AutomationProperties.Name="回中死区"/></StackPanel>
                 </Grid>
+                <Grid Margin="0,16,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <StackPanel ToolTip="越高，轻推越慢越细；推到底的最高速度不变"><TextBlock x:Name="NavigationCurveLabel" Text="细腻度" Style="{StaticResource FieldLabel}"/><Slider x:Name="NavigationCurve" Minimum="0" Maximum="100" Value="50" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" AutomationProperties.Name="细腻度"/></StackPanel>
+                  <StackPanel Grid.Column="2" ToolTip="越高画面越稳、越不抖，起步略慢；松手总是立即停止"><TextBlock x:Name="NavigationSmoothingLabel" Text="平滑度" Style="{StaticResource FieldLabel}"/><Slider x:Name="NavigationSmoothing" Minimum="0" Maximum="100" Value="40" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" AutomationProperties.Name="平滑度"/></StackPanel>
+                  <StackPanel Grid.Column="4" ToolTip="平移时压掉无意的旋转，旋转时压掉无意的平移；同时有意推和拧时两者都保留"><TextBlock x:Name="NavigationCrossTalkLabel" Text="防串扰" Style="{StaticResource FieldLabel}"/><Slider x:Name="NavigationCrossTalk" Minimum="0" Maximum="100" Value="50" TickFrequency="1" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" AutomationProperties.Name="防串扰"/></StackPanel>
+                </Grid>
                 <Border Style="{StaticResource Rule}" Margin="0,18,0,16"/>
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="NavigationCalibrationResetButton" Content="恢复默认" Style="{StaticResource MiniButton}" Margin="0,0,8,0"/>
+                    <Button x:Name="NavigationCalibrateButton" Content="校准量程" Style="{StaticResource MiniButton}"/>
+                  </StackPanel>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Text="零点与量程" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="NavigationCalibrationText" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <Border Style="{StaticResource Rule}" Margin="0,16,0,16"/>
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="反转轴" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,20,0"/>
                   <CheckBox x:Name="NavInvertX" Content="X" Margin="0,0,20,0"/>

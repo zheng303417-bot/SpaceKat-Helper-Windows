@@ -47,21 +47,6 @@ namespace SpaceKatMonitor
         private Thread worker;
         internal string Status { get { return status; } }
 
-        internal static void ApplyPrecisionCurve(float[] axes, double linear, double angular)
-        {
-            SoftenNearCenter(axes, 0, linear);
-            SoftenNearCenter(axes, 3, angular);
-        }
-
-        private static void SoftenNearCenter(float[] axes, int first, double gain)
-        {
-            if (gain <= 0) return;
-            double magnitude = Math.Sqrt(axes[first] * axes[first] + axes[first + 1] * axes[first + 1] +
-                axes[first + 2] * axes[first + 2]);
-            float weight = (float)(0.45 + 0.55 * Math.Min(1, magnitude / gain));
-            for (int i = first; i < first + 3; i++) axes[i] *= weight;
-        }
-
         internal void Publish(long sampleTime, float[] axes)
         {
             latest = new Sample(session, sampleTime, axes);

@@ -57,17 +57,6 @@ namespace SpaceKatMonitor
             finally { map.Dispose(); }
         }
 
-        internal static void Shape(short[] raw, int deadZone, int invertMask, double linear, double angular, float[] axes)
-        {
-            for (int i = 0; i < 6; i++)
-            {
-                int value = raw[i];
-                double magnitude = Math.Max(0, Math.Min(512, Math.Abs(value)) - deadZone) / (double)(512 - deadZone);
-                double sign = Math.Sign(value) * ((invertMask & (1 << i)) == 0 ? 1 : -1);
-                axes[i] = (float)(sign * magnitude * (i < 3 ? linear : angular));
-            }
-        }
-
         internal static void ExportAddIn(Stream output, NavigationTarget target)
         {
             string directory;
