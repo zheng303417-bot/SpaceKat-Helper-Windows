@@ -15,7 +15,8 @@ namespace SpaceKatMonitor
         private short center;
         private bool hasSample, hasStepTime;
         private double lastSampleTime, lastStepTime, remainder;
-        private int direction;
+        private int direction, smoothing;
+        private readonly OneEuroFilter filter = new OneEuroFilter();
 
         public bool Enabled { get { return enabled; } set { if (enabled == value) return; enabled = value; Reset(); } }
         public bool Invert { get { return invert; } set { if (invert == value) return; invert = value; Reset(); } }
@@ -28,6 +29,17 @@ namespace SpaceKatMonitor
         public double DownDeadZone { get { return downDeadZone; } set { SetNumber(ref downDeadZone, value, 0, .4, .08); } }
         public double DeadZone { get { return UpDeadZone; } set { UpDeadZone = value; DownDeadZone = value; } }
         public double Input { get; private set; }
+        public int Smoothing
+        {
+            get { return smoothing; }
+            set
+            {
+                int next = Math.Max(0, Math.Min(100, value));
+                if (next == smoothing) return;
+                smoothing = next;
+                Reset();
+            }
+        }
 
         public void Update(short z, double nowSeconds)
         {
@@ -40,6 +52,7 @@ namespace SpaceKatMonitor
                 // A recovery starts a new clock and never replays old quiet time.
                 hasStepTime = false;
                 remainder = 0;
+                filter.Clear();
             }
             double value = Clamp((z - (double)center) / 512, -1, 1) * (invert ? -1 : 1);
             double magnitude = Math.Abs(value);
@@ -48,8 +61,9 @@ namespace SpaceKatMonitor
             int nextDirection = magnitude <= dead ? 0 : Math.Sign(value);
             if (nextDirection == 0 || nextDirection != direction) remainder = 0;
             direction = nextDirection;
-            Input = nextDirection == 0 ? 0
+            double mapped = nextDirection == 0 ? 0
                 : nextDirection * Math.Pow(Clamp((magnitude - dead) / (1 - dead) * gain, 0, 1), 1.5);
+            Input = filter.FilterMotion(mapped, hasSample ? nowSeconds - lastSampleTime : 0, smoothing);
             lastSampleTime = nowSeconds;
             hasSample = true;
         }
@@ -87,6 +101,7 @@ namespace SpaceKatMonitor
             lastSampleTime = lastStepTime = remainder = 0;
             direction = 0;
             Input = 0;
+            filter.Clear();
         }
 
         private void SetNumber(ref double field, double value, double minimum, double maximum, double fallback)

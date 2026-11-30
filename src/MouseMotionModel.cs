@@ -20,6 +20,9 @@ namespace SpaceKatMonitor
 
         private double speed = 900;
         private int deadZone = 16;
+        private int smoothing;
+        private readonly OneEuroFilter filterX = new OneEuroFilter(), filterY = new OneEuroFilter();
+        private double filteredX, filteredY;
         private bool invertX;
         private bool invertY;
         private bool hasSample;
@@ -40,7 +43,7 @@ namespace SpaceKatMonitor
             {
                 // A finite upper bound also bounds every delta after a stall.
                 double next = IsFinite(value) ? Math.Max(0, Math.Min(10000, value)) : 0;
-                if (next != speed) ClearFractions();
+                if (next != speed) { ClearFractions(); ClearFilters(); }
                 speed = next;
             }
         }
@@ -51,8 +54,7 @@ namespace SpaceKatMonitor
             set
             {
                 int next = Math.Max(0, Math.Min(100, value));
-                if (next != deadZone) ClearFractions();
-                deadZone = next;
+                if (next != deadZone) { deadZone = next; ClearFractions(); ClearFilters(); }
             }
         }
 
@@ -61,8 +63,7 @@ namespace SpaceKatMonitor
             get { return invertX; }
             set
             {
-                if (invertX != value) { fractionX = 0; directionX = 0; }
-                invertX = value;
+                if (invertX != value) { invertX = value; fractionX = 0; directionX = 0; ClearFilters(); }
             }
         }
 
@@ -71,8 +72,20 @@ namespace SpaceKatMonitor
             get { return invertY; }
             set
             {
-                if (invertY != value) { fractionY = 0; directionY = 0; }
-                invertY = value;
+                if (invertY != value) { invertY = value; fractionY = 0; directionY = 0; ClearFilters(); }
+            }
+        }
+
+        public int Smoothing
+        {
+            get { return smoothing; }
+            set
+            {
+                int next = Math.Max(0, Math.Min(100, value));
+                if (next == smoothing) return;
+                smoothing = next;
+                ClearFractions();
+                ClearFilters();
             }
         }
 
@@ -86,6 +99,7 @@ namespace SpaceKatMonitor
                 return;
             }
 
+            if (hasSample && nowSeconds - lastSampleTime > SampleTimeoutSeconds) ClearFilters();
             if (!hasSample)
             {
                 // The first Step after startup/recovery establishes its clock;
@@ -95,6 +109,9 @@ namespace SpaceKatMonitor
             }
             sampleX = Math.Max(-512, Math.Min(512, (int)x));
             sampleY = Math.Max(-512, Math.Min(512, (int)y));
+            double elapsedSample = hasSample ? nowSeconds - lastSampleTime : 0;
+            filteredX = filterX.FilterMotion(Normalized(sampleX, invertX), elapsedSample, smoothing);
+            filteredY = filterY.FilterMotion(Normalized(sampleY, invertY), elapsedSample, smoothing);
             lastSampleTime = nowSeconds;
             hasSample = true;
             UpdateDirections();
@@ -125,6 +142,7 @@ namespace SpaceKatMonitor
             {
                 hasSample = false;
                 ClearFractions();
+                ClearFilters();
                 return new MouseDelta();
             }
 
@@ -136,8 +154,8 @@ namespace SpaceKatMonitor
             }
 
             elapsed = Math.Min(elapsed, MaximumStepSeconds);
-            double motionX = fractionX + Normalized(sampleX, invertX) * speed * elapsed;
-            double motionY = fractionY + Normalized(sampleY, invertY) * speed * elapsed;
+            double motionX = fractionX + filteredX * speed * elapsed;
+            double motionY = fractionY + filteredY * speed * elapsed;
             int deltaX = (int)motionX;
             int deltaY = (int)motionY;
             fractionX = motionX - deltaX;
@@ -154,6 +172,14 @@ namespace SpaceKatMonitor
             sampleX = 0;
             sampleY = 0;
             ClearFractions();
+            ClearFilters();
+        }
+
+        private void ClearFilters()
+        {
+            filterX.Clear(); filterY.Clear();
+            filteredX = hasSample ? Normalized(sampleX, invertX) : 0;
+            filteredY = hasSample ? Normalized(sampleY, invertY) : 0;
         }
 
         private double Normalized(int value, bool inverted)

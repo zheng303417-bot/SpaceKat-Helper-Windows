@@ -21,6 +21,8 @@ namespace SpaceKatMonitor
         private TextBlock _startupStatus, _themeStatus, _configurationStatus;
         private AppTheme _theme;
         private bool _loadingTheme;
+        private Slider _mouseSmoothing, _stickSmoothing;
+        private TextBlock _mouseSmoothingText, _stickSmoothingText;
 
         private readonly List<Button> _themeSwatches = new List<Button>();
         private System.Windows.Media.Effects.DropShadowEffect _accentGlow;
@@ -164,16 +166,71 @@ namespace SpaceKatMonitor
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "配置存档");
         }
 
-        private static Dictionary<string, string> CurrentConfiguration()
+        private void InitializeSimulationSmoothing()
+        {
+            _mouseSmoothing = Find<Slider>("MouseSmoothing");
+            _stickSmoothing = Find<Slider>("StickSmoothing");
+            _mouseSmoothingText = Find<TextBlock>("MouseSmoothingText");
+            _stickSmoothingText = Find<TextBlock>("StickSmoothingText");
+            LoadSimulationSmoothing();
+            _mouseSmoothing.ValueChanged += delegate { ApplySimulationSmoothing(); };
+            _stickSmoothing.ValueChanged += delegate { ApplySimulationSmoothing(); };
+        }
+
+        private void LoadSimulationSmoothing()
+        {
+            foreach (string candidate in SettingCandidates(ConfigurationProfiles.SimulationSmoothingFile))
+            {
+                int mouse, stick;
+                if (!ConfigurationProfiles.TryParseSimulationSmoothing(candidate, out mouse, out stick)) continue;
+                _mouseSmoothing.Value = mouse;
+                _stickSmoothing.Value = stick;
+                break;
+            }
+            ApplySimulationSmoothing();
+        }
+
+        private void ApplySimulationSmoothing()
+        {
+            int mouse = (int)_mouseSmoothing.Value;
+            int stick = (int)_stickSmoothing.Value;
+            _mouseMotion.Smoothing = mouse;
+            _mouseWheel.Smoothing = mouse;
+            _joystick.Smoothing = stick;
+            _mouseSmoothingText.Text = "平滑度 " + mouse.ToString(CultureInfo.InvariantCulture);
+            _stickSmoothingText.Text = "平滑度 " + stick.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private string SimulationSmoothingText()
+        {
+            return String.Format(CultureInfo.InvariantCulture, "{0},{1}", _mouseMotion.Smoothing, _joystick.Smoothing);
+        }
+
+        private void SaveSimulationSmoothing()
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigurationProfiles.SimulationSmoothingFile);
+            try { ConfigurationProfiles.WriteText(path, SimulationSmoothingText()); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private Dictionary<string, string> CurrentConfiguration()
         {
             Dictionary<string, string> settings = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string name in ConfigurationProfiles.Names)
+            {
+                if (name == ConfigurationProfiles.SimulationSmoothingFile)
+                {
+                    settings.Add(name, SimulationSmoothingText());
+                    continue;
+                }
                 foreach (string candidate in SettingCandidates(name))
                 {
                     if (!ConfigurationProfiles.IsValid(name, candidate)) continue;
                     settings.Add(name, candidate);
                     break;
                 }
+            }
             return settings;
         }
 
@@ -201,6 +258,7 @@ namespace SpaceKatMonitor
                 ConfigurationProfiles.Replace(AppDomain.CurrentDomain.BaseDirectory, settings);
                 replaced = true;
                 ReloadConfiguration();
+                if (settings.ContainsKey(ConfigurationProfiles.SimulationSmoothingFile)) LoadSimulationSmoothing();
                 _configurationStatus.Text = "已应用 " + settings.Count + " 项配置。备份 · " + backup;
             }
             catch (Exception error)
@@ -210,7 +268,7 @@ namespace SpaceKatMonitor
             }
         }
 
-        private static string BackupConfiguration()
+        private string BackupConfiguration()
         {
             string directory = ArchiveFolder();
             Directory.CreateDirectory(directory);

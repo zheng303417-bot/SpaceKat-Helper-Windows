@@ -138,6 +138,30 @@ namespace SpaceKatMonitor
             Check(model.Speed == 10000 && model.DeadZone == 0 && model.InvertX && Zero(model.Step(0.1)), ref checks);
             cases.Add("Bound configuration values and reset input without losing user settings");
 
+            foreach (int smoothing in new[] { 40, 100 })
+            {
+                model = new MouseMotionModel { Speed = 10000, DeadZone = 0, Smoothing = smoothing };
+                model.Update(128, -128, 0); model.Step(0);
+                model.Update(512, -512, .01);
+                MouseDelta smoothed = model.Step(.05);
+                Check(smoothed.X > 100 && smoothed.X < 500 && smoothed.Y < -100 && smoothed.Y > -500, ref checks);
+                model.Update(-512, 512, .06);
+                MouseDelta opposite = model.Step(.1);
+                Check(opposite.X < -390 && opposite.Y > 390, ref checks);
+                model.Update(0, 0, .11);
+                Check(Zero(model.Step(.15)), ref checks);
+                model.Update(128, 0, .16);
+                Check(model.Step(.2).X > 90, ref checks);
+                model.Update(512, 0, .5);
+                Check(model.Step(.5).X == 500, ref checks);
+                model.DeadZone = 100;
+                model.InvertX = true;
+                Check(model.Step(.55).X <= -499, ref checks);
+                model.Smoothing = -1; Check(model.Smoothing == 0, ref checks);
+                model.Smoothing = 101; Check(model.Smoothing == 100, ref checks);
+            }
+            cases.Add("Smooth fresh reports and reset on neutral, reversal, stale input and live setting changes");
+
             return "PASS: " + checks + " mouse motion checks\r\n" + String.Join("\r\n", cases.ToArray()) + "\r\n";
         }
 

@@ -155,6 +155,7 @@ namespace SpaceKatMonitor
             RunZoomChecks(ref count);
             RunDirectionalZoomChecks(ref count);
             RunDominantAxisChecks(ref count);
+            RunSmoothingChecks(ref count);
             return "PASS: " + count + " right-stick mapping and fixed-camera checks (no desktop output)\r\n" +
                 "Axis selection, radial dead zone/curve, inversion, calibration, unit circle and signed int16\r\n" +
                 "150ms neutral guard, fresh-data recovery, fixed camera rates and pitch/clock limits\r\n" +
@@ -518,6 +519,56 @@ namespace SpaceKatMonitor
             Check(m.DominantGroup == DominantAxisGroup.Z && Zero(m) && m.RightTrigger > 0, ref count);
             m.Disable();
             Check(m.DominantGroup == DominantAxisGroup.None && Zero(m) && ZoomZero(m), ref count);
+        }
+
+        private static void RunSmoothingChecks(ref int count)
+        {
+            RightStickModel m = Zoom();
+            Check(m.Smoothing == 0, ref count);
+            m.Smoothing = 200; Check(m.Smoothing == 100, ref count);
+            m.Enable();
+            m.Update(new short[] { 0, 0, 256, 0, 0, 128 }, 0);
+            m.Update(new short[] { 0, 0, 512, 0, 0, 512 }, .01);
+            Check(m.StickX > .25 && m.StickX < 1 && m.ZoomInput > Math.Pow(.5, 1.5) && m.ZoomInput < 1, ref count);
+            double held = m.StickX, heldZoom = m.ZoomInput;
+            m.Step(.015);
+            Check(Near(m.StickX, held) && Near(m.ZoomInput, heldZoom), ref count);
+            m.Update(new short[] { 0, 0, -512, 0, 0, -512 }, .02);
+            Check(Near(m.StickX, -1) && Near(m.ZoomInput, -1), ref count);
+            m.Update(new short[6], .03);
+            Check(Zero(m) && ZoomZero(m), ref count);
+            m.Update(new short[] { 0, 0, 256, 0, 0, 256 }, .04);
+            Check(Near(m.StickX, .5) && Near(m.ZoomInput, Math.Pow(.5, 1.5)), ref count);
+            m.Step(.20);
+            Check(!m.IsFresh && Zero(m) && ZoomZero(m), ref count);
+            m.Update(new short[] { 0, 0, 512, 0, 0, 512 }, .21);
+            Check(Near(m.StickX, 1) && Near(m.ZoomInput, 1), ref count);
+            m.ZoomInGain = .5;
+            Check(ZoomZero(m) && Near(m.StickX, 1), ref count);
+            m.Update(new short[] { 0, 0, 512, 0, 0, 512 }, .22);
+            Check(Near(m.ZoomInput, Math.Pow(.5, 1.5)), ref count);
+
+            m = Linear(); m.Smoothing = 100; m.Enable();
+            m.Update(Axes(5, 512), 0);
+            m.Update(new short[] { 0, 0, 0, 512, 0, 512 }, .01);
+            Check(m.StickX * m.StickX + m.StickY * m.StickY <= 1.000000001, ref count);
+            m.Update(Axes(3, 512), .02);
+            Check(m.StickX == 0 && m.StickY > 0, ref count);
+            m.Smoothing = -1;
+            Check(m.Smoothing == 0, ref count);
+            m.Update(Axes(3, 256), .03);
+            Check(Near(m.StickY, .5), ref count);
+
+            m = Zoom(); m.Smoothing = 100; m.DominantAxisEnabled = true; m.Enable();
+            m.Update(new short[] { 300, 0, 100, 0, 0, 256 }, 0);
+            m.Update(new short[] { 300, 0, 512, 0, 0, 512 }, .01);
+            Check(m.DominantGroup == DominantAxisGroup.Movement && m.StickX > 0 && ZoomZero(m), ref count);
+            m.Update(new short[6], .02); m.Update(new short[6], .07);
+            m.Update(new short[] { 0, 0, 448, 0, 0, 80 }, .08);
+            m.Update(new short[] { 0, 0, 448, 0, 0, 80 }, .12);
+            Check(m.DominantGroup == DominantAxisGroup.Z && Zero(m) && m.ZoomInput > 0, ref count);
+            m.Update(Axes(5, 512), .13);
+            Check(Zero(m) && ZoomZero(m), ref count);
         }
 
         private static RightStickModel Zoom() { return new RightStickModel { DeadZone = 0, Gamma = 1, InvertY = false, ZoomDeadZone = 0, ZoomSpeed = 1 }; }

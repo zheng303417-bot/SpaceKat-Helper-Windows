@@ -22,11 +22,13 @@ namespace SpaceKatMonitor
         internal const double MaxGapSeconds = .25;
         internal const double CenterTrackSeconds = 2.0;
         internal const double MaxCenterDrift = .08;
-        private const double FilterBeta = 2.0;
-        private const double DerivativeCutoff = 1.0;
         private static readonly int[][] Channels = { new[] { 0, 1 }, new[] { 2 }, new[] { 3, 4, 5 } };
 
-        private readonly OneEuro[] _filters = { new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro() };
+        private readonly OneEuroFilter[] _filters =
+        {
+            new OneEuroFilter(), new OneEuroFilter(), new OneEuroFilter(),
+            new OneEuroFilter(), new OneEuroFilter(), new OneEuroFilter()
+        };
         private readonly double[] _drift = new double[6];
         private readonly double[] _normalized = new double[6];
         private readonly double[] _filtered = new double[6];
@@ -54,7 +56,7 @@ namespace SpaceKatMonitor
             _started = false;
             _lastTime = 0;
             Array.Clear(_drift, 0, 6);
-            foreach (OneEuro filter in _filters) filter.Clear();
+            foreach (OneEuroFilter filter in _filters) filter.Clear();
         }
 
         internal void Process(short[] raw, double time, int deadZoneCounts, int invertMask,
@@ -101,7 +103,7 @@ namespace SpaceKatMonitor
             }
 
             double smoothing = Clamp(feel.Smoothing, 0, 1);
-            double minCutoff = 12 * Math.Pow(.1, smoothing);
+            double minCutoff = OneEuroFilter.MinimumCutoff(smoothing);
             for (int c = 0; c < Channels.Length; c++)
             {
                 int[] axes = Channels[c];
@@ -121,7 +123,7 @@ namespace SpaceKatMonitor
                 {
                     if (!continuous || smoothing <= 0) _filters[i].Reset(_normalized[i]);
                     _filtered[i] = continuous && smoothing > 0
-                        ? _filters[i].Filter(_normalized[i], dt, minCutoff, FilterBeta, DerivativeCutoff)
+                        ? _filters[i].Filter(_normalized[i], dt, minCutoff)
                         : _normalized[i];
                 }
                 double length = Length(_filtered, axes);
@@ -163,48 +165,13 @@ namespace SpaceKatMonitor
             return t * t * (3 - 2 * t);
         }
 
-        /// <summary>Adaptive low-pass filter: steady at rest, low latency during fast changes.</summary>
-        private sealed class OneEuro
-        {
-            private double _value, _slope;
-            private bool _ready;
-
-            internal void Clear() { _ready = false; _value = _slope = 0; }
-
-            internal void Reset(double value)
-            {
-                _value = value;
-                _slope = 0;
-                _ready = true;
-            }
-
-            internal double Filter(double value, double dt, double minCutoff, double beta, double derivativeCutoff)
-            {
-                if (!_ready)
-                {
-                    Reset(value);
-                    return value;
-                }
-                if (dt == 0) return _value;
-                double slope = (value - _value) / dt;
-                _slope += Alpha(dt, derivativeCutoff) * (slope - _slope);
-                _value += Alpha(dt, minCutoff + beta * Math.Abs(_slope)) * (value - _value);
-                return _value;
-            }
-
-            private static double Alpha(double dt, double cutoff)
-            {
-                double tau = 1 / (2 * Math.PI * cutoff);
-                return 1 / (1 + tau / dt);
-            }
-        }
     }
 
     /// <summary>Feel settings shared by all navigation targets. Each value is 0–1.</summary>
     internal sealed class NavigationFeel
     {
         internal const string FileName = "navigation-feel.txt";
-        internal const double DefaultCurve = .5, DefaultSmoothing = .4, DefaultCrossTalk = .5;
+        internal const double DefaultCurve = .5, DefaultSmoothing = OneEuroFilter.DefaultSmoothing / 100.0, DefaultCrossTalk = .5;
         internal double Curve = DefaultCurve, Smoothing = DefaultSmoothing, CrossTalk = DefaultCrossTalk;
 
         internal string Serialize()
