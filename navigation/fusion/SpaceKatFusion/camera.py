@@ -1,44 +1,16 @@
-"""Fusion viewport camera navigation. Call apply_view on Fusion's main thread."""
+"""Fusion viewport camera navigation. Call apply_view and find_pivot on Fusion's main thread."""
 import math
 
 import adsk.core
+import adsk.fusion
 
-
-def _add(a, b):
-    return tuple(x + y for x, y in zip(a, b))
-
-
-def _sub(a, b):
-    return tuple(x - y for x, y in zip(a, b))
-
-
-def _scale(a, s):
-    return tuple(x * s for x in a)
-
-
-def _dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
-
-
-def _cross(a, b):
-    return (a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0])
-
-
-def _unit(a):
-    length = math.sqrt(_dot(a, a))
-    if not math.isfinite(length) or length < 1e-12:
-        raise ValueError('Invalid Fusion camera direction')
-    return _scale(a, 1.0 / length)
+from .orbit import (add as _add, sub as _sub, scale as _scale, dot as _dot, cross as _cross,
+                    unit as _unit, rotate as _rotate, orbit as _orbit, box_corners, inside_view,
+                    ray_origin, nearest_hit, choose_pivot)
 
 
 def _xyz(v):
     return (v.x, v.y, v.z)
-
-
-def _rotate(v, axis, angle):
-    c, s = math.cos(angle), math.sin(angle)
-    return _add(_add(_scale(v, c), _scale(_cross(axis, v), s)),
-                _scale(axis, _dot(axis, v) * (1 - c)))
 
 
 def _point(v):
@@ -70,12 +42,85 @@ def _set_extents(camera, width, height):
         camera.viewExtents = height / 2
 
 
-def apply_view(viewport, axes, dt, commands):
+def _on_screen(viewport, point):
+    projected = viewport.modelToViewSpace(_point(point))
+    if not projected:
+        return None
+    return projected.x, projected.y
+
+
+def find_pivot(app, viewport, report=None):
+    """Choose the rotation centre once, when a rotation starts.
+
+    Order: model centre while the whole model is visible; otherwise the model
+    surface under the screen centre; otherwise the last selected point if it
+    is on screen; otherwise the camera target. Returns (point, source).
+    Each lookup is optional: a failure falls through to the next rule.
+    """
+    camera = viewport.camera
+    eye, target = _xyz(camera.eye), _xyz(camera.target)
+    perspective = camera.cameraType != adsk.core.CameraTypes.OrthographicCameraType
+    width, height = viewport.width, viewport.height
+    root = low = high = fit_centre = ray_hit = selection = None
+    try:
+        design = adsk.fusion.Design.cast(app.activeProduct)
+        root = design.rootComponent if design else None
+        box = root.boundingBox if root else None
+        if box:
+            low, high = _xyz(box.minPoint), _xyz(box.maxPoint)
+    except Exception:
+        low = high = None
+        if report:
+            report('无法读取模型包围盒，改用其他旋转中心规则。')
+
+    if low is not None and high is not None:
+        try:
+            corners_3d = box_corners(low, high)
+            forward = _sub(target, eye)
+            in_front = not perspective or all(_dot(_sub(c, eye), forward) > 0 for c in corners_3d)
+            if in_front and inside_view([_on_screen(viewport, c) for c in corners_3d], width, height):
+                fit_centre = _scale(_add(low, high), .5)
+        except Exception:
+            if report:
+                report('无法投影模型包围盒，改用其他旋转中心规则。')
+
+    if fit_centre is None and root:
+        try:
+            origin, direction = ray_origin(eye, target, perspective, low, high)
+            hits = adsk.core.ObjectCollection.create()
+            root.findBRepUsingRay(_point(origin), _vector(direction),
+                                  adsk.fusion.BRepEntityTypes.BRepBodyEntityType, -1.0, True, hits)
+            ray_hit = nearest_hit(origin, direction, [_xyz(hits.item(i)) for i in range(hits.count)])
+        except Exception:
+            if report:
+                report('屏幕中心射线拾取失败，改用其他旋转中心规则。')
+
+    if fit_centre is None and ray_hit is None:
+        try:
+            selections = app.userInterface.activeSelections
+            for i in reversed(range(selections.count)):
+                picked = selections.item(i).point
+                if not picked:
+                    continue
+                point = _xyz(picked)
+                in_front = not perspective or _dot(_sub(point, eye), _sub(target, eye)) > 0
+                if in_front and inside_view([_on_screen(viewport, point)], width, height):
+                    selection = point
+                    break
+        except Exception:
+            if report:
+                report('无法读取选中位置，改用相机目标点作为旋转中心。')
+
+    return choose_pivot(fit_centre, ray_hit, selection, target)
+
+
+def apply_view(viewport, axes, dt, commands, pivot=None):
     """Apply ordered commands and one incremental six-axis step; return changed.
 
     axes are X, Y, Z, Rx, Ry, Rz, shaped in [-3, 3]. Positive X/Y
     move the model right/up; positive Z zooms in. Commands: 2 fit,
-    3 top, 5 right, 6 front. Camera target is the rotation center.
+    3 top, 5 right, 6 front. Rotation turns about pivot, a world-space
+    point chosen when the rotation started; None uses the camera target.
     """
     changed = False
     orientations = {3: adsk.core.ViewOrientations.TopViewOrientation,
@@ -124,14 +169,15 @@ def apply_view(viewport, axes, dt, commands):
     eye = _add(eye, shift)
 
     # Axis-angle rotation in camera coordinates preserves a valid up vector
-    # through poles, allowing unrestricted pitch and roll.
+    # through poles, allowing unrestricted pitch and roll. The camera orbits
+    # the fixed pivot, so the part under it stays in place on screen.
     rotation = _add(_add(_scale(right, rx), _scale(up, ry)), _scale(back, rz))
     amount = math.sqrt(_dot(rotation, rotation))
     if amount > 0:
         axis = _scale(rotation, 1 / amount)
-        angle = amount * dt * 1.8
-        back_offset = _rotate(back_offset, axis, angle)
-        up = _rotate(up, axis, angle)
+        centre = pivot if pivot is not None else target
+        eye, target, up = _orbit(eye, target, up, axis, amount * dt * 1.8, centre)
+    back_offset = _sub(eye, target)
 
     factor = math.exp(-1.8 * z * dt)
     if orthographic:

@@ -20,14 +20,17 @@ namespace SpaceKatMonitor
         private sealed class Sample
         {
             internal readonly int Session;
+            internal readonly long RotationGesture;
             internal readonly long Time;
             internal readonly float[] Axes;
-            internal Sample(int session, long time, float[] axes)
+            internal Sample(int session, long rotationGesture, long time, float[] axes)
             {
                 Session = session;
+                RotationGesture = rotationGesture;
                 Time = time;
                 Axes = (float[])axes.Clone();
             }
+            internal bool Rotating { get { return Axes[3] != 0 || Axes[4] != 0 || Axes[5] != 0; } }
             internal bool Moving
             {
                 get
@@ -44,16 +47,27 @@ namespace SpaceKatMonitor
         private volatile string status = Waiting;
         private volatile bool disposed;
         private int session;
+        private long rotationGesture;
         private Thread worker;
         internal string Status { get { return status; } }
 
         internal void Publish(long sampleTime, float[] axes)
         {
-            latest = new Sample(session, sampleTime, axes);
+            Sample previous = latest;
+            bool rotating = axes[3] != 0 || axes[4] != 0 || axes[5] != 0;
+            bool previousRotating = previous != null && previous.Session == session && previous.Rotating &&
+                sampleTime >= previous.Time && sampleTime - previous.Time < NavigationBridge.SampleTimeoutMs;
+            rotationGesture = NextRotationGesture(rotationGesture, previousRotating, rotating);
+            latest = new Sample(session, rotationGesture, sampleTime, axes);
             if (worker != null) return;
             worker = new Thread(Poll) { IsBackground = true, Name = "SpaceKat SOLIDWORKS" };
             worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
+        }
+
+        internal static long NextRotationGesture(long gesture, bool wasRotating, bool rotating)
+        {
+            return rotating && !wasRotating ? unchecked(gesture + 1) : gesture;
         }
 
         internal void Stop()
@@ -303,14 +317,24 @@ namespace SpaceKatMonitor
 
             a = current.Axes;
             bool rotate = a[3] != 0 || a[4] != 0 || a[5] != 0;
+            if (target.RotationCenter != null && target.RotationGesture != current.RotationGesture)
+                target.RotationCenter = null;
             if (rotate && target.RotationCenter == null)
             {
-                target.RotationCenter = pose.RotationCenter(app.ModelBounds(target.Document, target.DocumentType),
-                    rect.Right, rect.Bottom);
+                // Chosen once per rotation: model centre, surface under the screen centre, then selection.
+                object document = target.Document;
+                int documentType = target.DocumentType;
+                long gesture = current.RotationGesture;
+                Vector3D center = pose.RotationCenter(app.ModelBounds(document, documentType), rect.Right, rect.Bottom,
+                    delegate(Vector3D origin, Vector3D direction) { return app.PartRayHit(document, documentType, origin, direction); },
+                    delegate { return app.SelectionPoint(document); });
                 // The first bounds query can take longer on a large model. Use the input
                 // that is current when the view is ready, including a release during the query.
                 current = latest;
-                if (current == null || current.Session != sample.Session || !CanMove(frame, current)) return;
+                if (current == null || current.Session != sample.Session || !current.Rotating ||
+                    current.RotationGesture != gesture || !CanMove(frame, current)) return;
+                target.RotationCenter = center;
+                target.RotationGesture = gesture;
                 a = current.Axes;
                 rotate = a[3] != 0 || a[4] != 0 || a[5] != 0;
             }
@@ -369,6 +393,7 @@ namespace SpaceKatMonitor
         {
             Sample current = latest;
             return current != null && current.Session == sample.Session && sample.Moving && current.Moving &&
+                (!sample.Rotating || (current.Rotating && current.RotationGesture == sample.RotationGesture)) &&
                 GetForegroundWindow() == frame;
         }
 
@@ -394,6 +419,7 @@ namespace SpaceKatMonitor
             internal int DocumentType, Width, Height;
             internal SolidWorksViewApi.ViewPose Pose;
             internal Vector3D? RotationCenter;
+            internal long RotationGesture;
             internal double? ZoomOnlyScale;
 
             internal void ReleasePose()

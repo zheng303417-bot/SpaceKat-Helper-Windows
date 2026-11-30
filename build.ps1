@@ -28,7 +28,7 @@ $compilerArgs += '/resource:' + $iconPath + ',SpaceKat.Joystick.ico'
 $compilerArgs += '/resource:' + (Join-Path $projectPath 'src\MainWindow.xaml') + ',MainWindow.xaml'
 $navigationResources = @('spacekat_bridge.py', 'blender\__init__.py',
     'freecad\SpaceKatNavigation.FCMacro', 'rhino\SpaceKatNavigation.py',
-    'fusion\SpaceKatFusion\SpaceKatFusion.py', 'fusion\SpaceKatFusion\SpaceKatFusion.manifest', 'fusion\SpaceKatFusion\camera.py')
+    'fusion\SpaceKatFusion\SpaceKatFusion.py', 'fusion\SpaceKatFusion\SpaceKatFusion.manifest', 'fusion\SpaceKatFusion\camera.py', 'fusion\SpaceKatFusion\orbit.py')
 foreach ($relativeFile in $navigationResources) {
     $compilerArgs += '/resource:' + (Join-Path $projectPath ('navigation\' + $relativeFile)) + ',Navigation.' + $relativeFile.Replace('\', '.')
 }

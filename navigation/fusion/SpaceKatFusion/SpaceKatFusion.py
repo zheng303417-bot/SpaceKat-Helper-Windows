@@ -9,7 +9,8 @@ import time
 import traceback
 
 import adsk.core
-from .camera import apply_view
+from .camera import apply_view, find_pivot
+from .orbit import GestureTracker
 
 _MAP_NAME = r'Local\SpaceKat.FusionCamera.Input.v1'
 _READY_NAME = r'Local\SpaceKat.FusionCamera.Ready.v1'
@@ -42,6 +43,7 @@ _user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintype
 
 _app = None
 _handler = None
+_document_handler = None
 _event = None
 _worker = None
 _stop = None
@@ -51,6 +53,9 @@ _pending = False
 _frame = None
 _epoch = 0
 _last_render = None
+_pivot = None  # world-space rotation centre, fixed for one rotation gesture
+_consumed_epoch = None
+_consumed_gesture = None
 _errors_reported = set()
 
 
@@ -131,6 +136,14 @@ class _Mapping:
         return command, pid, tick
 
 
+def _latest_input(now):
+    mapping = _Mapping()
+    try:
+        return mapping.snapshot(now) if mapping.address else None
+    finally:
+        mapping.close()
+
+
 def _invalidate():
     global _frame, _epoch
     with _lock:
@@ -138,13 +151,13 @@ def _invalidate():
         _epoch += 1
 
 
-def _queue(commands, epoch):
+def _queue(commands, epoch, gesture, rotating):
     global _frame, _pending
     with _lock:
         previous = _frame
         if previous is not None and previous[1] == epoch:
             commands = (previous[0] + commands)[-_CAPACITY:]
-        _frame = commands, epoch
+        _frame = commands, epoch, gesture, rotating
         if _pending:
             return
         _pending = True
@@ -160,6 +173,7 @@ def _queue(commands, epoch):
 def _run_reader():
     cursor = None
     enabled = False
+    tracker = GestureTracker()
     try:
         while not _stop.wait(0.016):
             # Do not keep the mapping alive after its publisher has exited.
@@ -193,6 +207,8 @@ def _run_reader():
                     cursor = head
                     enabled = True
                     _invalidate()
+                    tracker = GestureTracker()
+                gesture, rotating = tracker.observe(axes)
                 if 0 < _distance(floor, cursor) < 0x80000000:
                     cursor = floor
                 available = _distance(head, cursor)
@@ -213,7 +229,7 @@ def _run_reader():
                 if commands or already_pending or any(abs(axis) > 0.0001 for axis in axes):
                     with _lock:
                         epoch = _epoch
-                    _queue(commands, epoch)
+                    _queue(commands, epoch, gesture, rotating)
             finally:
                 mapping.close()
     except Exception:
@@ -224,7 +240,7 @@ def _run_reader():
 
 class _InputHandler(adsk.core.CustomEventHandler):
     def notify(self, args):
-        global _pending, _frame, _last_render
+        global _pending, _frame, _last_render, _pivot, _consumed_epoch, _consumed_gesture
         with _lock:
             _pending = False
             frame = _frame
@@ -232,46 +248,83 @@ class _InputHandler(adsk.core.CustomEventHandler):
             epoch = _epoch
         now = _now()
         if not frame or frame[1] != epoch or not _foreground():
-            _last_render = None
+            _last_render = _pivot = None
             return
+        if _consumed_epoch != epoch:
+            _last_render = _pivot = None
+            _consumed_epoch, _consumed_gesture = epoch, None
         # Recheck the producer after the event waited in Fusion's queue.
-        mapping = _Mapping()
-        try:
-            latest = mapping.snapshot(now) if mapping.address else None
-        finally:
-            mapping.close()
+        latest = _latest_input(now)
         if not latest or not latest[1]:
-            _last_render = None
+            _last_render = _pivot = None
             return
         _, _, _, axes, head, floor = latest
         commands = [command for command, tick, sequence in frame[0]
                     if 0 < tick <= now and now - tick < _MAX_AGE_MS
                     and 0 < _distance(sequence, floor) < 0x80000000
                     and _distance(head, sequence) < _CAPACITY]
+        rotating = any(abs(axis) > 0.0001 for axis in axes[3:])
+        if frame[2] != _consumed_gesture:
+            _pivot = None
+            _consumed_gesture = frame[2]
+        # Wait for the reader to observe this state so an unobserved restart
+        # cannot accidentally reuse the previous gesture's pivot.
+        if rotating and not frame[3] and not commands:
+            _last_render = _pivot = None
+            return
+        # Frames stop arriving after release, so a gap also ends the gesture.
+        paused = _last_render is None or time.monotonic() - _last_render > 0.25
+        if commands or not rotating or paused:
+            # A view command, a pause or rotation returning to rest ends the rotation gesture.
+            _pivot = None
         if not commands and not any(abs(axis) > 0.0001 for axis in axes):
             _last_render = None
             return
         try:
             viewport = _app.activeViewport
             if not viewport:
-                _last_render = None
+                _last_render = _pivot = None
                 return
+            if rotating and _pivot is None and not commands:
+                pivot, source = find_pivot(_app, viewport, _report)
+                # Picking can be slow on a detailed model. Check for a
+                # release, a new gesture or loss of focus before using it.
+                latest = _latest_input(_now())
+                with _lock:
+                    still_current = epoch == _epoch and (_frame is None or _frame[2] == frame[2])
+                if (not still_current or not latest or not latest[1] or not _foreground()
+                        or not any(abs(axis) > 0.0001 for axis in latest[3][3:])):
+                    _last_render = _pivot = None
+                    return
+                axes = latest[3]
+                _pivot = pivot
+                _report('旋转中心来源：' + {'model': '模型中心', 'surface': '屏幕中心下的模型表面',
+                                         'selection': '选中位置', 'target': '相机目标点'}[source])
             current = time.monotonic()
             elapsed = current - _last_render if _last_render else 0.0
             dt = min(elapsed, 0.05) if 0.0 < elapsed <= 0.25 else 0.0
             _last_render = current
-            if apply_view(viewport, axes, dt, commands):
+            # A view command establishes a new camera before any rotation.
+            step_axes = (0.0,) * 6 if commands else axes
+            if apply_view(viewport, step_axes, dt, commands, _pivot):
                 # Camera changes need a redraw when the user isn't moving the mouse.
                 viewport.refresh()
                 if any(axes):
                     _report('已应用六轴相机输入。')
         except Exception:
-            _last_render = None
+            _last_render = _pivot = None
             _report('相机更新失败：' + traceback.format_exc())
 
 
+class _DocumentHandler(adsk.core.DocumentEventHandler):
+    def notify(self, args):
+        global _last_render, _pivot, _consumed_epoch, _consumed_gesture
+        _invalidate()
+        _last_render = _pivot = _consumed_epoch = _consumed_gesture = None
+
+
 def run(context):
-    global _app, _handler, _event, _worker, _stop, _ready
+    global _app, _handler, _document_handler, _event, _worker, _stop, _ready
     try:
         _app = adsk.core.Application.get()
         ctypes.set_last_error(0)
@@ -288,6 +341,14 @@ def run(context):
         _handler = _InputHandler()
         if not _event.add(_handler):
             raise RuntimeError('无法绑定 Fusion 输入事件。')
+        try:
+            _document_handler = _DocumentHandler()
+            if not _app.documentActivated.add(_document_handler):
+                _document_handler = None
+                _report('无法监听文档切换。')
+        except Exception:
+            _document_handler = None
+            _report('无法监听文档切换。')
         _stop = threading.Event()
         _worker = threading.Thread(target=_run_reader, name='SpaceKat Fusion input', daemon=True)
         _worker.start()
@@ -300,7 +361,7 @@ def run(context):
 
 
 def stop(context):
-    global _app, _handler, _event, _worker, _stop, _ready, _pending, _frame, _last_render
+    global _app, _handler, _document_handler, _event, _worker, _stop, _ready, _pending, _frame, _last_render, _pivot, _consumed_epoch, _consumed_gesture
     if _ready:
         _kernel.ResetEvent(_ready)
     if _stop:
@@ -310,6 +371,11 @@ def stop(context):
     if _event and _handler:
         try:
             _event.remove(_handler)
+        except Exception:
+            pass
+    if _app and _document_handler:
+        try:
+            _app.documentActivated.remove(_document_handler)
         except Exception:
             pass
     if _app and _event:
@@ -322,5 +388,5 @@ def stop(context):
     with _lock:
         _frame = None
         _pending = False
-    _last_render = None
-    _ready = _worker = _stop = _handler = _event = _app = None
+    _last_render = _pivot = _consumed_epoch = _consumed_gesture = None
+    _ready = _worker = _stop = _handler = _document_handler = _event = _app = None

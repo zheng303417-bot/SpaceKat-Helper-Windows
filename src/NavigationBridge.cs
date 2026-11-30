@@ -67,7 +67,7 @@ namespace SpaceKatMonitor
                 case NavigationTarget.FusionNative:
                     directory = "SpaceKatFusion/";
                     resources = "fusion.SpaceKatFusion.";
-                    files = new[] { "SpaceKatFusion.py", "SpaceKatFusion.manifest", "camera.py" };
+                    files = new[] { "SpaceKatFusion.py", "SpaceKatFusion.manifest", "camera.py", "orbit.py" };
                     break;
                 case NavigationTarget.Blender:
                     directory = "spacekat_navigation/";

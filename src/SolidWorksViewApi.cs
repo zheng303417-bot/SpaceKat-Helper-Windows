@@ -17,7 +17,12 @@ namespace SpaceKatMonitor
         private readonly PropertyInfo _activeDocument, _activeView, _transform, _transformData;
         private readonly PropertyInfo _orientation, _translation, _vectorData, _scale;
         private readonly PropertyInfo _translationArray;
+        // Optional pivot lookups. A missing member only disables that rule.
+        private readonly MethodInfo _partBodies, _rayIntersections, _rayPoints, _selectionCount, _selectionPoint, _selectionType;
+        private readonly PropertyInfo _extension, _selectionManager;
         private bool? _arrayReadSupported, _arrayWriteSupported;
+        private const int SolidBody = 0; // swBodyType_e.swSolidBody
+        private const double RayHitRadius = 1e-6; // metres
 
         private SolidWorksViewApi(Assembly interop, object application)
         {
@@ -45,6 +50,130 @@ namespace SpaceKatMonitor
             _vectorData = ApiType(interop, "IMathVector").GetProperty("ArrayData");
             _translationArray = view.GetProperty("Translation2");
             _scale = view.GetProperty("Scale2");
+
+            _partBodies = OptionalMethod(ApiType(interop, "IPartDoc"), "GetBodies2", 2);
+            _extension = doc.GetProperty("Extension");
+            // IModelDocExtension::RayIntersections needs SOLIDWORKS 2018 SP02 or later.
+            _rayIntersections = OptionalMethod(interop.GetType("SolidWorks.Interop.sldworks.IModelDocExtension", false),
+                "RayIntersections", 7);
+            _rayPoints = OptionalMethod(doc, "GetRayIntersectionsPoints", 0);
+            _selectionManager = doc.GetProperty("SelectionManager");
+            Type selection = interop.GetType("SolidWorks.Interop.sldworks.ISelectionMgr", false);
+            _selectionCount = OptionalMethod(selection, "GetSelectedObjectCount2", 1);
+            _selectionPoint = OptionalMethod(selection, "GetSelectionPoint2", 2);
+            _selectionType = OptionalMethod(selection, "GetSelectedObjectType3", 2);
+        }
+
+        private static MethodInfo OptionalMethod(Type type, string name, int parameters)
+        {
+            if (type == null) return null;
+            foreach (MethodInfo method in type.GetMethods())
+                if (method.Name == name && method.GetParameters().Length == parameters) return method;
+            return null;
+        }
+
+        private static bool LookupFailed(Exception error)
+        {
+            Exception cause = error is TargetInvocationException && error.InnerException != null ? error.InnerException : error;
+            return cause is COMException || cause is InvalidCastException || cause is ArgumentException ||
+                cause is NotImplementedException || cause is NotSupportedException || cause is InvalidComObjectException;
+        }
+
+        /// <summary>
+        /// Nearest point where a model-space ray meets a solid body of the active part, or null.
+        /// Assemblies return null: gathering every component body out of process would stall the view.
+        /// </summary>
+        internal Vector3D? PartRayHit(object document, int documentType, Vector3D origin, Vector3D direction)
+        {
+            if (documentType != 1 || _partBodies == null || _extension == null || _rayIntersections == null || _rayPoints == null)
+                return null;
+            object bodies = null, extension = null;
+            try
+            {
+                bodies = _partBodies.Invoke(document, new object[] { SolidBody, true });
+                var list = bodies as object[];
+                if (list == null || list.Length == 0) return null;
+                extension = _extension.GetValue(document);
+                if (extension == null) return null;
+                int count = (int)_rayIntersections.Invoke(extension, new object[] { bodies,
+                    new[] { origin.X, origin.Y, origin.Z }, new[] { direction.X, direction.Y, direction.Z },
+                    0, RayHitRadius, 0.0, false });
+                if (count <= 0) return null;
+                return NearestRayHit(_rayPoints.Invoke(document, null) as double[], count, origin, direction);
+            }
+            catch (Exception error)
+            {
+                if (!LookupFailed(error)) throw;
+                return null;
+            }
+            finally
+            {
+                var list = bodies as object[];
+                if (list != null) foreach (object body in list) Release(body);
+                Release(extension);
+            }
+        }
+
+        /// <summary>Picks the closest hit in front of the ray from GetRayIntersectionsPoints output.</summary>
+        internal static Vector3D? NearestRayHit(double[] points, int count, Vector3D origin, Vector3D direction)
+        {
+            // Each hit is body, ray, type, x, y, z, followed by nx, ny, nz when normals were requested.
+            if (points == null || count <= 0 || points.Length % count != 0) return null;
+            int stride = points.Length / count;
+            if (stride != 6 && stride != 9) return null;
+            Vector3D? best = null;
+            double bestDistance = Double.PositiveInfinity;
+            for (int i = 0; i + 5 < points.Length; i += stride)
+            {
+                var point = new Vector3D(points[i + 3], points[i + 4], points[i + 5]);
+                if (!Finite(point)) continue;
+                double distance = Vector3D.DotProduct(point - origin, direction);
+                if (distance < 0 || distance >= bestDistance) continue;
+                best = point;
+                bestDistance = distance;
+            }
+            return best;
+        }
+
+        /// <summary>Model-space point where the user last picked a selection, or null.</summary>
+        internal Vector3D? SelectionPoint(object document)
+        {
+            if (_selectionManager == null || _selectionCount == null || _selectionPoint == null || _selectionType == null) return null;
+            object manager = null;
+            try
+            {
+                manager = _selectionManager.GetValue(document);
+                if (manager == null) return null;
+                int count = (int)_selectionCount.Invoke(manager, new object[] { -1 });
+                if (count <= 0) return null;
+                int type = (int)_selectionType.Invoke(manager, new object[] { count, -1 });
+                if (!IsModelSpaceSelectionType(type)) return null;
+                var values = _selectionPoint.Invoke(manager, new object[] { count, -1 }) as double[];
+                if (values == null || values.Length < 3) return null;
+                var point = new Vector3D(values[0], values[1], values[2]);
+                // GetSelectionPoint2 does not distinguish a valid origin from an unspecified
+                // programmatic selection at the origin. Preserve the documented point.
+                return Finite(point) ? (Vector3D?)point : null;
+            }
+            catch (Exception error)
+            {
+                if (!LookupFailed(error)) throw;
+                return null;
+            }
+            finally { Release(manager); }
+        }
+
+        // swSelectType_e: edges, faces and vertices have model-space selection points.
+        private const int SelectedEdge = 1, SelectedFace = 2, SelectedVertex = 3;
+        internal static bool IsModelSpaceSelectionType(int type)
+        {
+            return type == SelectedEdge || type == SelectedFace || type == SelectedVertex;
+        }
+
+        private static bool Finite(Vector3D v)
+        {
+            return !Double.IsNaN(v.X) && !Double.IsNaN(v.Y) && !Double.IsNaN(v.Z) &&
+                !Double.IsInfinity(v.X) && !Double.IsInfinity(v.Y) && !Double.IsInfinity(v.Z);
         }
 
         internal static SolidWorksViewApi Connect(int pid, out IntPtr frame)
@@ -275,8 +404,17 @@ namespace SpaceKatMonitor
 
         internal double[] ModelBounds(object document, int documentType)
         {
-            return documentType == 1 ? _partBox.Invoke(document, new object[] { true }) as double[] :
-                _assemblyBox.Invoke(document, new object[] { 0 }) as double[];
+            MethodInfo method = documentType == 1 ? _partBox : _assemblyBox;
+            if (method == null) return null;
+            try
+            {
+                return method.Invoke(document, documentType == 1 ? new object[] { true } : new object[] { 0 }) as double[];
+            }
+            catch (Exception error)
+            {
+                if (!LookupFailed(error)) throw;
+                return null;
+            }
         }
 
         internal bool WritePose(object view, ViewPose pose, bool rotated, Func<bool> canMove)
@@ -377,16 +515,43 @@ namespace SpaceKatMonitor
 
             internal Vector3D RotationCenter(double[] bounds, int width, int height)
             {
-                if (bounds == null || bounds.Length != 6) return new Vector3D();
-                foreach (double value in bounds)
-                    if (Double.IsNaN(value) || Double.IsInfinity(value)) return new Vector3D();
+                return RotationCenter(bounds, width, height, null, null);
+            }
+
+            /// <summary>
+            /// Auto pivot in view coordinates, chosen once when a rotation starts:
+            /// the model centre while the whole model fits on screen; otherwise the model
+            /// surface under the screen centre (rayHit, model space); otherwise the last
+            /// selected point if it is on screen (selection, model space); otherwise the
+            /// screen centre at the depth of the model centre.
+            /// </summary>
+            internal Vector3D RotationCenter(double[] bounds, int width, int height,
+                Func<Vector3D, Vector3D, Vector3D?> rayHit, Func<Vector3D?> selection)
+            {
+                bool validBounds = bounds != null && bounds.Length == 6;
+                if (validBounds)
+                    foreach (double value in bounds)
+                        if (Double.IsNaN(value) || Double.IsInfinity(value)) { validBounds = false; break; }
+                if (!validBounds)
+                {
+                    // With no bounds, a screen-visible selection remains useful. Otherwise
+                    // retain the previous screen-centre fallback at view depth zero.
+                    Vector3D? picked = selection == null ? null : selection();
+                    if (picked.HasValue && Finite(picked.Value))
+                    {
+                        Vector3D selectedView = ToView(picked.Value);
+                        if (Math.Abs(selectedView.X) * ViewUnitsToPixels <= width * .5 &&
+                            Math.Abs(selectedView.Y) * ViewUnitsToPixels <= height * .5) return selectedView;
+                    }
+                    return new Vector3D();
+                }
                 Vector3D center = new Vector3D((bounds[0] + bounds[3]) * .5, (bounds[1] + bounds[4]) * .5,
                     (bounds[2] + bounds[5]) * .5);
-                Vector3D inView = Project(Basis, center) * Scale + new Vector3D(Offset[0], Offset[1], Offset[2]);
+                Vector3D inView = ToView(center);
+                // Preserve the existing perspective orbit; the orthographic ray below
+                // does not represent a perspective camera.
                 if (Perspective) return inView;
 
-                // Use the projected model center while the model fits on screen. When zoomed
-                // in, keep the viewport center fixed at the model's depth instead.
                 double x = Math.Abs(bounds[3] - bounds[0]) * .5;
                 double y = Math.Abs(bounds[4] - bounds[1]) * .5;
                 double z = Math.Abs(bounds[5] - bounds[2]) * .5;
@@ -394,7 +559,44 @@ namespace SpaceKatMonitor
                 double halfHeight = (x * Math.Abs(Basis[1]) + y * Math.Abs(Basis[4]) + z * Math.Abs(Basis[7])) * Scale;
                 bool fits = (Math.Abs(inView.X) + halfWidth) * ViewUnitsToPixels <= width * .5 &&
                     (Math.Abs(inView.Y) + halfHeight) * ViewUnitsToPixels <= height * .5;
-                return fits ? inView : new Vector3D(0, 0, inView.Z);
+                if (fits) return inView;
+
+                if (rayHit != null)
+                {
+                    Vector3D origin, direction;
+                    ScreenRay(center, 2 * Math.Sqrt(x * x + y * y + z * z), out origin, out direction);
+                    Vector3D? hit = rayHit(origin, direction);
+                    if (hit.HasValue && Finite(hit.Value)) return ToView(hit.Value);
+                }
+                if (selection != null)
+                {
+                    Vector3D? picked = selection();
+                    if (picked.HasValue && Finite(picked.Value))
+                    {
+                        Vector3D view = ToView(picked.Value);
+                        if (Math.Abs(view.X) * ViewUnitsToPixels <= width * .5 &&
+                            Math.Abs(view.Y) * ViewUnitsToPixels <= height * .5) return view;
+                    }
+                }
+                return new Vector3D(0, 0, inView.Z);
+            }
+
+            /// <summary>Model-space point to view coordinates (screen centre at X = Y = 0).</summary>
+            internal Vector3D ToView(Vector3D model)
+            {
+                return Project(Basis, model) * Scale + new Vector3D(Offset[0], Offset[1], Offset[2]);
+            }
+
+            /// <summary>
+            /// Model-space ray through the screen centre, pointing into the screen and starting
+            /// in front of the model. View +Z points at the viewer, as in the front view.
+            /// </summary>
+            internal void ScreenRay(Vector3D modelCenter, double modelDiagonal, out Vector3D origin, out Vector3D direction)
+            {
+                direction = ToModelVector(Basis, new Vector3D(0, 0, -1));
+                Vector3D onAxis = ToModelVector(Basis, new Vector3D(-Offset[0], -Offset[1], -Offset[2]) / Scale);
+                double along = Vector3D.DotProduct(modelCenter - onAxis, direction);
+                origin = onAxis + direction * (along - Math.Max(modelDiagonal, 1e-6));
             }
 
             internal void Pan(double x, double y)
