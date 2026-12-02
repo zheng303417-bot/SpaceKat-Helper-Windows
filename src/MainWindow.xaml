@@ -1405,6 +1405,11 @@
                   </StackPanel>
                 </DockPanel>
                 <Border Style="{StaticResource Rule}" Margin="0,16,0,16"/>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                  <TextBlock Text="操作方式" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                  <CheckBox x:Name="NavLayout3Dx" Content="3DxWare 布局" Margin="0,0,20,0" ToolTip="前后推拉缩放，上提下压平移，拧帽左右旋转。"/>
+                  <CheckBox x:Name="NavLockHorizon" Content="锁定地平线" ToolTip="关闭侧滚。Fusion 和 SOLIDWORKS 的左右旋转沿用模型的竖直轴。"/>
+                </StackPanel>
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="反转轴" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,20,0"/>
                   <CheckBox x:Name="NavInvertX" Content="X" Margin="0,0,20,0"/>

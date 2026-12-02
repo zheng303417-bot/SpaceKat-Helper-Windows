@@ -20,7 +20,54 @@ namespace SpaceKatMonitor
             GapsAndInvalidClock();
             CalibrationAndSettings();
             CalibrationRequiresContinuousValidReports();
-            return "PASS: " + _count + " navigation core checks (calibration, dead zone, curve, smoothing, cross-talk, release)\r\n";
+            AxisLayoutAndHorizonLock();
+            return "PASS: " + _count + " navigation core checks (calibration, dead zone, curve, smoothing, cross-talk, release, 3DxWare layout, horizon lock)\r\n";
+        }
+
+        private static void AxisLayoutAndHorizonLock()
+        {
+            var output = new float[6];
+            var layout = new NavigationFeel { Smoothing = 0, CrossTalk = 0, Curve = 0, ThreeDxLayout = true };
+            // Device axes follow the SpaceMouse HID convention: Y toward the user, Z down.
+            new NavigationCore().Process(Raw(0, 0, -512, 0, 0, 0), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[1], 2) && output[2] == 0, "3DxWare 布局：上提为上移，不缩放");
+            new NavigationCore().Process(Raw(0, 512, 0, 0, 0, 0), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[2], 2) && output[1] == 0, "3DxWare 布局：往自己拉为放大");
+            new NavigationCore().Process(Raw(512, 0, 0, 0, 0, 0), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[0], 2), "3DxWare 布局：右推为右移");
+            new NavigationCore().Process(Raw(0, 0, 0, -512, 0, 0), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[3], 1.5), "3DxWare 布局：前倾为绕屏幕横轴前翻");
+            new NavigationCore().Process(Raw(0, 0, 0, 0, 0, 512), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[4], 1.5) && output[5] == 0, "3DxWare 布局：拧帽为绕屏幕竖轴左右转");
+            new NavigationCore().Process(Raw(0, 0, 0, 0, -512, 0), 1, 16, 0, 2, 1.5, layout, output);
+            Require(Near(output[5], 1.5) && output[4] == 0, "3DxWare 布局：右侧下压为侧滚");
+            new NavigationCore().Process(Raw(0, 512, 0, 0, 0, 0), 1, 16, 1 << 2, 2, 1.5, layout, output);
+            Require(Near(output[2], -2), "反转按导航轴生效（Z 为缩放）");
+
+            var locked = new NavigationFeel { Smoothing = 0, CrossTalk = 0, Curve = 0, ThreeDxLayout = true, LockHorizon = true };
+            new NavigationCore().Process(Raw(0, 0, 0, 0, -512, 0), 1, 16, 0, 2, 1.5, locked, output);
+            Require(AllZero(output), "锁定地平线时侧滚无输出");
+            new NavigationCore().Process(Raw(0, 0, 0, 0, -150, 512), 1, 16, 0, 2, 1.5, locked, output);
+            Require(Near(output[4], 1.5) && output[5] == 0, "锁定地平线时无意的侧倾不削弱左右转");
+
+            NavigationFeel feel;
+            Require(NavigationFeel.TryParse("60,30,20", out feel) && !feel.ThreeDxLayout && !feel.LockHorizon &&
+                feel.Serialize() == "60,30,20", "旧手感文件保留原布局和全部调节参数");
+            Require(NavigationFeel.TryParse(new NavigationFeel { ThreeDxLayout = false, LockHorizon = true }.Serialize(), out feel) &&
+                !feel.ThreeDxLayout && feel.LockHorizon, "布局和地平线设置往返");
+            Require(NavigationFeel.TryParse("50,40,50,1,0", out feel) && feel.ThreeDxLayout && !feel.LockHorizon,
+                "可单独开启 3DxWare 布局");
+            Require(!NavigationFeel.TryParse("50,40,50,2,0", out feel) && !NavigationFeel.TryParse("50,40,50,1", out feel),
+                "拒绝无效的布局设置");
+            var defaults = new NavigationFeel();
+            Require(!defaults.ThreeDxLayout && !defaults.LockHorizon, "新功能默认关闭");
+
+            // The layout is a proper rotation of the device frame, so diagonal pushes keep their direction.
+            var device = new double[] { .1, .2, .3, .4, .5, .6 };
+            var mapped = new double[6];
+            NavigationCore.MapAxes(device, true, mapped);
+            Require(Near(mapped[0] * mapped[0] + mapped[1] * mapped[1] + mapped[2] * mapped[2], .14) &&
+                Near(mapped[3] * mapped[3] + mapped[4] * mapped[4] + mapped[5] * mapped[5], .77), "布局保持推力大小");
         }
 
         private static void FullScaleKeepsAdapterContract()

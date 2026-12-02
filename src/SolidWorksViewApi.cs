@@ -486,6 +486,29 @@ namespace SpaceKatMonitor
             offset[2] = centerOffset.Z;
         }
 
+        /// <summary>
+        /// One view-space rotation vector (radians) for horizon lock: spin about the
+        /// model's vertical axis (+Y), then tilt about the screen's horizontal axis.
+        /// Each part leaves a level horizon level, so the combination does too.
+        /// The vertical axis is flipped when the model is upside down so the spin
+        /// direction on screen matches the cap.
+        /// </summary>
+        internal static Vector3D HorizonRotation(double[] basis, double tilt, double spin)
+        {
+            Vector3D vertical = Project(basis, new Vector3D(0, 1, 0));
+            if (vertical.Length < 1e-12 || Double.IsNaN(vertical.Length)) return new Vector3D(tilt, 0, 0);
+            vertical.Normalize();
+            if (vertical.Y < 0) vertical = -vertical;
+            Quaternion spinTurn = spin == 0 ? Quaternion.Identity : new Quaternion(vertical, spin * (180 / Math.PI));
+            Quaternion tiltTurn = tilt == 0 ? Quaternion.Identity : new Quaternion(new Vector3D(1, 0, 0), tilt * (180 / Math.PI));
+            Quaternion both = tiltTurn * spinTurn;
+            if (both.IsIdentity) return new Vector3D();
+            double angle = both.Angle;
+            if (angle > 180) angle -= 360;
+            if (Math.Abs(angle) < 1e-12) return new Vector3D();
+            return both.Axis * (angle * (Math.PI / 180));
+        }
+
         internal static Vector3D Project(double[] basis, Vector3D point)
         {
             return new Vector3D(point.X * basis[0] + point.Y * basis[3] + point.Z * basis[6],
@@ -603,6 +626,36 @@ namespace SpaceKatMonitor
             {
                 Offset[0] += x;
                 Offset[1] += y;
+            }
+
+            internal Vector3D ToModel(Vector3D inView)
+            {
+                return ToModelVector(Basis, (inView - new Vector3D(Offset[0], Offset[1], Offset[2])) / Scale);
+            }
+
+            internal bool OnScreen(Vector3D inView, int width, int height)
+            {
+                return Finite(inView) && Math.Abs(inView.X) * ViewUnitsToPixels <= width * .5 &&
+                    Math.Abs(inView.Y) * ViewUnitsToPixels <= height * .5;
+            }
+
+            /// <summary>Orientation, translation and scale, to tell this helper's own writes from a mouse move.</summary>
+            internal double[] Snapshot()
+            {
+                var view = new double[13];
+                Array.Copy(Basis, view, 9);
+                Array.Copy(Offset, 0, view, 9, 3);
+                view[12] = Scale;
+                return view;
+            }
+
+            internal bool Matches(double[] view)
+            {
+                if (view == null || view.Length != 13) return false;
+                double[] now = Snapshot();
+                for (int i = 0; i < 13; i++)
+                    if (Math.Abs(now[i] - view[i]) > 1e-6 * Math.Max(1, Math.Max(Math.Abs(now[i]), Math.Abs(view[i])))) return false;
+                return true;
             }
 
             public void Dispose()

@@ -4,9 +4,9 @@ import math
 import adsk.core
 import adsk.fusion
 
-from .orbit import (add as _add, sub as _sub, scale as _scale, dot as _dot, cross as _cross,
-                    unit as _unit, rotate as _rotate, orbit as _orbit, box_corners, inside_view,
-                    ray_origin, nearest_hit, choose_pivot)
+from .orbit import (add as _add, sub as _sub, scale as _scale, dot as _dot, unit as _unit,
+                    camera_axes as _camera_axes, turn as _turn, retarget as _retarget,
+                    box_corners, inside_view, ray_origin, nearest_hit, choose_pivot)
 
 
 def _xyz(v):
@@ -114,15 +114,71 @@ def find_pivot(app, viewport, report=None):
     return choose_pivot(fit_centre, ray_hit, selection, target)
 
 
-def apply_view(viewport, axes, dt, commands, pivot=None):
+_written = None  # camera this add-in wrote last: (eye, target, up, orthographic height or 0)
+
+
+def _signature(camera):
+    eye, target, up = _xyz(camera.eye), _xyz(camera.target), _xyz(camera.upVector)
+    height = 0.0
+    if camera.cameraType == adsk.core.CameraTypes.OrthographicCameraType:
+        height = _extents(camera)[1]
+    return eye, target, up, height
+
+
+def view_moved(viewport):
+    """True when the camera is no longer the one this add-in wrote last, for
+    example after the user orbited, panned or zoomed with the mouse."""
+    if _written is None:
+        return True
+    try:
+        eye, target, up, height = _signature(viewport.camera)
+        old_eye, old_target, old_up, old_height = _written
+        reach = max(1e-9, math.sqrt(_dot(_sub(old_eye, old_target), _sub(old_eye, old_target))))
+        tolerance = 1e-4 * reach
+        if (any(abs(a - b) > tolerance for a, b in zip(eye + target, old_eye + old_target)) or
+                _dot(_unit(up), _unit(old_up)) < 1 - 1e-6 or
+                abs(height - old_height) > 1e-4 * max(height, old_height, 1e-9)):
+            return True
+        return False
+    except Exception:
+        return True
+
+
+def on_screen(viewport, point):
+    """True when a world point projects inside the viewport."""
+    try:
+        return inside_view([_on_screen(viewport, point)], viewport.width, viewport.height)
+    except Exception:
+        return False
+
+
+def world_up(app):
+    """The design's vertical axis, from Fusion's default modeling orientation."""
+    try:
+        orientation = app.preferences.generalPreferences.defaultModelingOrientation
+        if orientation == adsk.core.DefaultModelingOrientations.ZUpModelingOrientation:
+            return (0.0, 0.0, 1.0)
+    except Exception:
+        pass
+    return (0.0, 1.0, 0.0)
+
+
+def apply_view(viewport, axes, dt, commands, pivot=None, focus=None, vertical=None):
     """Apply ordered commands and one incremental six-axis step; return changed.
 
     axes are X, Y, Z, Rx, Ry, Rz, shaped in [-3, 3]. Positive X/Y
     move the model right/up; positive Z zooms in. Commands: 2 fit,
     3 top, 5 right, 6 front. Rotation turns about pivot, a world-space
     point chosen when the rotation started; None uses the camera target.
+    focus, given on the first frame of a gesture, moves a perspective
+    camera's target to that point's depth, so zoom slows down near the
+    surface being looked at. vertical locks the horizon (no roll; spin
+    about this world axis).
     """
+    global _written
     changed = False
+    if commands:
+        _written = None
     orientations = {3: adsk.core.ViewOrientations.TopViewOrientation,
                     5: adsk.core.ViewOrientations.RightViewOrientation,
                     6: adsk.core.ViewOrientations.FrontViewOrientation}
@@ -148,13 +204,13 @@ def apply_view(viewport, axes, dt, commands, pivot=None):
     x, y, z, rx, ry, rz = axes
     camera = viewport.camera
     eye, target, up = _xyz(camera.eye), _xyz(camera.target), _xyz(camera.upVector)
+    orthographic = camera.cameraType == adsk.core.CameraTypes.OrthographicCameraType
+    if focus is not None and not orthographic:
+        target = _retarget(eye, target, focus)
     back_offset = _sub(eye, target)
     distance = math.sqrt(_dot(back_offset, back_offset))
-    back = _unit(back_offset)
-    right = _unit(_cross(up, back))
-    up = _unit(_cross(back, right))
+    right, up, back = _camera_axes(eye, target, up)
 
-    orthographic = camera.cameraType == adsk.core.CameraTypes.OrthographicCameraType
     if orthographic:
         width, height = _extents(camera)
         span = height
@@ -171,12 +227,9 @@ def apply_view(viewport, axes, dt, commands, pivot=None):
     # Axis-angle rotation in camera coordinates preserves a valid up vector
     # through poles, allowing unrestricted pitch and roll. The camera orbits
     # the fixed pivot, so the part under it stays in place on screen.
-    rotation = _add(_add(_scale(right, rx), _scale(up, ry)), _scale(back, rz))
-    amount = math.sqrt(_dot(rotation, rotation))
-    if amount > 0:
-        axis = _scale(rotation, 1 / amount)
+    if rx or ry or (rz and vertical is None):
         centre = pivot if pivot is not None else target
-        eye, target, up = _orbit(eye, target, up, axis, amount * dt * 1.8, centre)
+        eye, target, up = _turn(eye, target, up, (rx, ry, rz), dt * 1.8, centre, vertical)
     back_offset = _sub(eye, target)
 
     factor = math.exp(-1.8 * z * dt)
@@ -193,4 +246,9 @@ def apply_view(viewport, axes, dt, commands, pivot=None):
     camera.isSmoothTransition = False
     camera.isFitView = False
     viewport.camera = camera
+    try:
+        # Read back what Fusion stored, so its own rounding is not mistaken for a mouse move.
+        _written = _signature(viewport.camera)
+    except Exception:
+        _written = None
     return True

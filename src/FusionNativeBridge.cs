@@ -16,7 +16,10 @@ namespace SpaceKatMonitor
         private const int DiscardedButtonsOffset = 52;
         private const int ButtonStartOffset = 56;
         private const int ButtonEntrySize = 24;
-        private const int Size = ButtonStartOffset + ButtonCapacity * ButtonEntrySize;
+        // Appended after the button queue so an older add-in that maps only 824 bytes keeps working.
+        private const int FlagsOffset = ButtonStartOffset + ButtonCapacity * ButtonEntrySize;
+        private const int Size = FlagsOffset + 8;
+        internal const int LockHorizonFlag = 1;
         private const int Magic = 0x32464B53; // SKF2
         internal const int SampleTimeout = 150;
         private const int HeartbeatTimeout = 125;
@@ -36,7 +39,7 @@ namespace SpaceKatMonitor
             catch { _map.Dispose(); throw; }
         }
 
-        internal void Publish(long sampleTime, float[] axes)
+        internal void Publish(long sampleTime, float[] axes, int flags = 0)
         {
             long now = GetTickCount64();
             if (axes == null || sampleTime <= 0 || sampleTime > now || now - sampleTime >= SampleTimeout)
@@ -48,13 +51,21 @@ namespace SpaceKatMonitor
             _view.Write(16, sampleTime);
             for (int i = 0; i < 6; i++) _view.Write(24 + i * 4, sampleTime != 0 && axes != null ? axes[i] : 0f);
             if (axes == null) _view.Write(DiscardedButtonsOffset, _buttonHead);
+            _view.Write(FlagsOffset, flags);
             Thread.MemoryBarrier();
             _view.Write(0, unchecked(++_sequence));
         }
 
         internal bool TryRead(long now, float[] axes, out long sampleTime)
         {
+            int flags;
+            return TryRead(now, axes, out sampleTime, out flags);
+        }
+
+        internal bool TryRead(long now, float[] axes, out long sampleTime, out int flags)
+        {
             sampleTime = 0;
+            flags = 0;
             int before = _view.ReadInt32(0);
             if ((before & 1) != 0) return false;
             Thread.MemoryBarrier();
@@ -69,9 +80,11 @@ namespace SpaceKatMonitor
                 if (Single.IsNaN(axis) || Single.IsInfinity(axis)) return false;
                 axes[i] = axis;
             }
+            int published = _view.ReadInt32(FlagsOffset);
             Thread.MemoryBarrier();
             if (_view.ReadInt32(0) != before) return false;
             sampleTime = received;
+            flags = published;
             return true;
         }
 

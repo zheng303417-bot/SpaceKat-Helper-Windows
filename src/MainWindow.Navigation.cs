@@ -26,6 +26,7 @@ namespace SpaceKatMonitor
         private CalibrationRecorder _calibrationRecorder;
         private string _calibrationMessage;
         private CheckBox[] _navigationInvert;
+        private CheckBox _navigationLayout, _navigationLockHorizon;
         private readonly ComboBox[] _navigationButtonPickers = new ComboBox[4];
         private readonly Button[] _navigationLearnButtons = new Button[4];
         private readonly ComboBox[] _fusionButtonPickers = new ComboBox[4];
@@ -85,6 +86,8 @@ namespace SpaceKatMonitor
             _navigationCalibrationReset.Click += delegate { ResetCalibration(); };
             _navigationInvert = new[] { Find<CheckBox>("NavInvertX"), Find<CheckBox>("NavInvertY"), Find<CheckBox>("NavInvertZ"),
                 Find<CheckBox>("NavInvertRx"), Find<CheckBox>("NavInvertRy"), Find<CheckBox>("NavInvertRz") };
+            _navigationLayout = Find<CheckBox>("NavLayout3Dx");
+            _navigationLockHorizon = Find<CheckBox>("NavLockHorizon");
             InitializeNavigationButtons();
             _navigationTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
             _navigationTimer.Tick += delegate { PublishNavigation(); };
@@ -107,6 +110,14 @@ namespace SpaceKatMonitor
             _navigationCurve.ValueChanged += delegate { UpdateNavigationValues(); };
             _navigationSmoothing.ValueChanged += delegate { UpdateNavigationValues(); };
             _navigationCrossTalk.ValueChanged += delegate { UpdateNavigationValues(); };
+            RoutedEventHandler changeNavigationOperation = delegate
+            {
+                ResetNavigationInput();
+                UpdateNavigationValues();
+                PublishNavigation();
+            };
+            _navigationLayout.Click += changeNavigationOperation;
+            _navigationLockHorizon.Click += changeNavigationOperation;
             UpdateNavigationValues();
             RenderCalibration();
         }
@@ -351,9 +362,9 @@ namespace SpaceKatMonitor
                 if (_activeNavigation == NavigationTarget.Global)
                     _globalNavigation.Update(_navigationAxes, fresh, _navigationLinear.Value);
                 else if (_activeNavigation == NavigationTarget.SolidWorks)
-                    _solidWorksNavigation.Publish(_navigationSample, _navigationAxes);
+                    _solidWorksNavigation.Publish(_navigationSample, _navigationAxes, _navigationFeel.LockHorizon);
                 else if (_activeNavigation == NavigationTarget.FusionNative)
-                    _fusionNativeNavigation.Publish(_navigationSample, _navigationAxes);
+                    _fusionNativeNavigation.Publish(_navigationSample, _navigationAxes, _navigationFeel.LockHorizon);
                 else
                     _navigationBridge.Publish(_activeNavigation, _navigationSample, _navigationAxes);
             }
@@ -435,7 +446,8 @@ namespace SpaceKatMonitor
             SetRunButton(_navigationToggle, NavigationEnabled || _navigationStartupPending);
             _navigationTarget.IsEnabled = !NavigationEnabled;
             _navigationExport.Visibility = CanExportNavigationAddIn(target) ? Visibility.Visible : Visibility.Collapsed;
-            _navigationInvert[5].IsEnabled = !global;
+            // Roll is unused by the global adapter and dropped by horizon lock.
+            _navigationInvert[5].IsEnabled = !global && _navigationLockHorizon.IsChecked != true;
             string status;
             if (NavigationReleasePending) status = "还有导航按键待释放。可点左侧“重试停止输出”。";
             else if (_demo) status = "演示模式 · 不控制外部软件";
@@ -629,6 +641,9 @@ namespace SpaceKatMonitor
             _navigationFeel.Curve = _navigationCurve.Value / 100;
             _navigationFeel.Smoothing = _navigationSmoothing.Value / 100;
             _navigationFeel.CrossTalk = _navigationCrossTalk.Value / 100;
+            _navigationFeel.ThreeDxLayout = _navigationLayout.IsChecked == true;
+            _navigationFeel.LockHorizon = _navigationLockHorizon.IsChecked == true;
+            _navigationInvert[5].IsEnabled = SelectedNavigationTarget != NavigationTarget.Global && !_navigationFeel.LockHorizon;
             _navigationCurveLabel.Text = "细腻度  " + _navigationCurve.Value.ToString("0", CultureInfo.InvariantCulture);
             _navigationSmoothingLabel.Text = "平滑度  " + _navigationSmoothing.Value.ToString("0", CultureInfo.InvariantCulture);
             _navigationCrossTalkLabel.Text = "防串扰  " + (_navigationCrossTalk.Value == 0 ? "关" :
@@ -647,6 +662,8 @@ namespace SpaceKatMonitor
                 _navigationCurve.Value = Math.Round(feel.Curve * 100);
                 _navigationSmoothing.Value = Math.Round(feel.Smoothing * 100);
                 _navigationCrossTalk.Value = Math.Round(feel.CrossTalk * 100);
+                _navigationLayout.IsChecked = feel.ThreeDxLayout;
+                _navigationLockHorizon.IsChecked = feel.LockHorizon;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

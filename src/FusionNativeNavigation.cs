@@ -37,9 +37,9 @@ namespace SpaceKatMonitor
             if (_input == null) _input = new FusionNativeBridge(InputMap, true);
         }
 
-        internal void Publish(long sampleTime, float[] axes)
+        internal void Publish(long sampleTime, float[] axes, bool lockHorizon)
         {
-            _input.Publish(sampleTime, axes);
+            _input.Publish(sampleTime, axes, lockHorizon ? FusionNativeBridge.LockHorizonFlag : 0);
         }
 
         internal void PublishButtons(uint pressed, int[] logicalBits, FusionViewCommand[] commands)

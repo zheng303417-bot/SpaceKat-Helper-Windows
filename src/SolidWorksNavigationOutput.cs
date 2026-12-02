@@ -9,6 +9,59 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SpaceKatMonitor
 {
+    /// <summary>
+    /// Keeps the rotation centre (model space) from one push to the next, as 3DxWare does.
+    /// Turning the view moves a different surface under the screen centre, so picking again
+    /// on every push makes the centre jump. The point is dropped after sufficient pan or
+    /// zoom, an untracked native zoom, an external view change, or a document/view change.
+    /// </summary>
+    internal sealed class SolidWorksPivotMemory
+    {
+        internal const double TravelLimit = .05;
+        internal Vector3D? Point;
+        internal double Travel;
+        private double[] _view;
+
+        internal bool Usable { get { return Point.HasValue && Travel <= TravelLimit; } }
+
+        internal void Forget()
+        {
+            Point = null;
+            Travel = 0;
+            _view = null;
+        }
+
+        internal void Remember(Vector3D model, double[] view)
+        {
+            bool finite = !Double.IsNaN(model.X + model.Y + model.Z) && !Double.IsInfinity(model.X + model.Y + model.Z);
+            if (!finite) { Forget(); return; }
+            Point = model;
+            Travel = 0;
+            _view = view;
+        }
+
+        internal void Moved(double amount)
+        {
+            if (Point.HasValue && amount > 0 && !Double.IsInfinity(amount)) Travel += amount;
+        }
+
+        /// <summary>This helper wrote the view; remember it to recognise it later.</summary>
+        internal void Wrote(double[] view)
+        {
+            _view = view;
+        }
+
+        /// <summary>Without the zoomed pose, external changes cannot be distinguished safely.</summary>
+        internal void ZoomedNatively() { Forget(); }
+
+        /// <summary>Call with each freshly read pose; forgets the point if someone else moved the view.</summary>
+        internal void Check(SolidWorksViewApi.ViewPose pose)
+        {
+            if (!Point.HasValue || pose == null) return;
+            if (!pose.Matches(_view)) Forget();
+        }
+    }
+
     internal sealed class SolidWorksNavigationOutput : IDisposable
     {
         private const string Waiting = "请切到 SOLIDWORKS 的零件或装配体视图";
@@ -23,12 +76,14 @@ namespace SpaceKatMonitor
             internal readonly long RotationGesture;
             internal readonly long Time;
             internal readonly float[] Axes;
-            internal Sample(int session, long rotationGesture, long time, float[] axes)
+            internal readonly bool LockHorizon;
+            internal Sample(int session, long rotationGesture, long time, float[] axes, bool lockHorizon)
             {
                 Session = session;
                 RotationGesture = rotationGesture;
                 Time = time;
                 Axes = (float[])axes.Clone();
+                LockHorizon = lockHorizon;
             }
             internal bool Rotating { get { return Axes[3] != 0 || Axes[4] != 0 || Axes[5] != 0; } }
             internal bool Moving
@@ -51,14 +106,14 @@ namespace SpaceKatMonitor
         private Thread worker;
         internal string Status { get { return status; } }
 
-        internal void Publish(long sampleTime, float[] axes)
+        internal void Publish(long sampleTime, float[] axes, bool lockHorizon)
         {
             Sample previous = latest;
             bool rotating = axes[3] != 0 || axes[4] != 0 || axes[5] != 0;
             bool previousRotating = previous != null && previous.Session == session && previous.Rotating &&
                 sampleTime >= previous.Time && sampleTime - previous.Time < NavigationBridge.SampleTimeoutMs;
             rotationGesture = NextRotationGesture(rotationGesture, previousRotating, rotating);
-            latest = new Sample(session, rotationGesture, sampleTime, axes);
+            latest = new Sample(session, rotationGesture, sampleTime, axes, lockHorizon);
             if (worker != null) return;
             worker = new Thread(Poll) { IsBackground = true, Name = "SpaceKat SOLIDWORKS" };
             worker.SetApartmentState(ApartmentState.STA);
@@ -299,6 +354,7 @@ namespace SpaceKatMonitor
                     // ZoomByFactor also refreshes the view.
                     app.Zoom(view, factor);
                     target.ZoomOnlyScale = scale * factor;
+                    target.Kept.ZoomedNatively();
                 }
                 return;
             }
@@ -310,6 +366,7 @@ namespace SpaceKatMonitor
                 target.Pose = app.ReadPose(view);
                 target.Width = rect.Right;
                 target.Height = rect.Bottom;
+                target.Kept.Check(target.Pose);
             }
             var pose = target.Pose;
             current = latest;
@@ -319,9 +376,16 @@ namespace SpaceKatMonitor
             bool rotate = a[3] != 0 || a[4] != 0 || a[5] != 0;
             if (target.RotationCenter != null && target.RotationGesture != current.RotationGesture)
                 target.RotationCenter = null;
+            Vector3D kept = target.Kept.Usable ? pose.ToView(target.Kept.Point.Value) : new Vector3D(Double.NaN, 0, 0);
+            if (rotate && target.RotationCenter == null && pose.OnScreen(kept, rect.Right, rect.Bottom))
+            {
+                // Keep the previous centre while the user has only been turning the view.
+                target.RotationCenter = kept;
+                target.RotationGesture = current.RotationGesture;
+            }
             if (rotate && target.RotationCenter == null)
             {
-                // Chosen once per rotation: model centre, surface under the screen centre, then selection.
+                // Chosen when a rotation starts: model centre, surface under the screen centre, then selection.
                 object document = target.Document;
                 int documentType = target.DocumentType;
                 long gesture = current.RotationGesture;
@@ -335,6 +399,7 @@ namespace SpaceKatMonitor
                     current.RotationGesture != gesture || !CanMove(frame, current)) return;
                 target.RotationCenter = center;
                 target.RotationGesture = gesture;
+                target.Kept.Remember(pose.ToModel(center), pose.Snapshot());
                 a = current.Axes;
                 rotate = a[3] != 0 || a[4] != 0 || a[5] != 0;
             }
@@ -343,6 +408,8 @@ namespace SpaceKatMonitor
             double dx = a[0] * pan, dy = -a[1] * pan;
             var pivot = target.RotationCenter.GetValueOrDefault();
             double zoom = Math.Exp(1.8 * a[2] * dt);
+            // Pan in view heights plus zoom on a log scale; enough of either picks a new centre next time.
+            target.Kept.Moved((Math.Abs(a[0]) + Math.Abs(a[1])) * dt + Math.Abs(1.8 * a[2] * dt));
             bool zoomed = !pose.Perspective && zoom != 1 && ZoomInRange(pose.Scale * zoom);
             if (zoomed)
             {
@@ -352,6 +419,7 @@ namespace SpaceKatMonitor
                 app.Zoom(view, zoom);
                 if (!app.ReadZoomedPose(view, pose))
                 {
+                    target.Kept.Forget();
                     target.ReleasePose();
                     if (GetForegroundWindow() == frame) app.Redraw(target.Document);
                     return;
@@ -369,19 +437,26 @@ namespace SpaceKatMonitor
 
             bool shifted = dx != 0 || dy != 0;
             Func<bool> canMove = delegate { return CanMove(frame, current); };
-            bool applied = rotate
-                ? app.WriteRotation(view, pose, new Vector3D(a[3], a[4], a[5]) * (1.8 * dt), pivot, canMove)
+            // Horizon lock: spin about the model's vertical axis and tilt about the screen's
+            // horizontal axis, so a level horizon stays level. The core already drops roll.
+            Vector3D radians = current.LockHorizon
+                ? SolidWorksViewApi.HorizonRotation(pose.Basis, a[3] * 1.8 * dt, a[4] * 1.8 * dt)
+                : new Vector3D(a[3], a[4], a[5]) * (1.8 * dt);
+            bool applied = rotate && radians.Length > 0
+                ? app.WriteRotation(view, pose, radians, pivot, canMove)
                 : !shifted || app.WritePose(view, pose, false, canMove);
             if (!applied)
             {
                 target.ReleasePose();
                 return;
             }
+            target.Kept.Wrote(pose.Snapshot());
             bool changed = rotate || shifted || zoomed;
             if (pose.Perspective && zoom != 1 && ZoomInRange(pose.Scale * zoom) && CanMove(frame, current))
             {
                 app.Zoom(view, zoom);
                 target.ReleasePose();
+                target.Kept.ZoomedNatively();
                 changed = true;
             }
             if (changed && GetForegroundWindow() == frame) app.Redraw(target.Document);
@@ -421,6 +496,8 @@ namespace SpaceKatMonitor
             internal Vector3D? RotationCenter;
             internal long RotationGesture;
             internal double? ZoomOnlyScale;
+            // Survives ReleasePose and StopMotion; cleared with the document or view.
+            internal readonly SolidWorksPivotMemory Kept = new SolidWorksPivotMemory();
 
             internal void ReleasePose()
             {
@@ -444,6 +521,7 @@ namespace SpaceKatMonitor
                 View = Document = null;
                 Handle = IntPtr.Zero;
                 LastStep = CheckedAt = 0;
+                Kept.Forget();
             }
         }
 

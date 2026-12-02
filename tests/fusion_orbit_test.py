@@ -86,6 +86,77 @@ def ray_and_hits():
     require(orbit.nearest_hit((0, 0, 0), (0, 1, 0), [(0, -1, 0)]) is None, '忽略射线后方的点')
 
 
+def turn_matches_free_rotation():
+    eye, target, up = (3.0, -40.0, 7.0), (1.0, 2.0, 3.0), (0.0, 0.2, 1.0)
+    pivot, rates, step = (2.0, 1.0, 0.0), (0.4, -0.7, 0.3), 0.05
+    right, true_up, back = orbit.camera_axes(eye, target, up)
+    rotation = orbit.add(orbit.add(orbit.scale(right, rates[0]), orbit.scale(true_up, rates[1])),
+                         orbit.scale(back, rates[2]))
+    amount = orbit.length(rotation)
+    expected = orbit.orbit(eye, target, true_up, orbit.scale(rotation, 1 / amount), amount * step, pivot)
+    actual = orbit.turn(eye, target, up, rates, step, pivot)
+    require(all(near(a, b) for a, b in zip(actual, expected)), '未锁定地平线时旋转与原实现一致')
+
+
+def horizon_lock():
+    world_up = (0.0, 0.0, 1.0)
+    pivot = (8.0, 3.0, -2.0)
+    for start_up in ((0.0, 0.0, 1.0), (0.0, 0.0, -1.0)):
+        eye, target, up = (0.0, -50.0, 10.0), (0.0, 0.0, 0.0), start_up
+        free = (eye, target, up)
+        before = screen(pivot, eye, target, up)
+        worst = 0.0
+        for i in range(400):
+            rates = (0.7 if i < 200 else -0.9, 1.1, 0.8)  # roll is ignored while locked
+            eye, target, up = orbit.turn(eye, target, up, rates, 0.02, pivot, world_up)
+            free = orbit.turn(free[0], free[1], free[2], rates, 0.02, pivot)
+            right = orbit.camera_axes(eye, target, up)[0]
+            worst = max(worst, abs(orbit.dot(right, world_up)))
+        require(worst < 1e-9, '锁定地平线：同时前翻、左右转和侧滚，屏幕横轴始终水平')
+        require(near(screen(pivot, eye, target, up), before, 1e-7), '锁定地平线时旋转中心仍留在屏幕原位')
+        free_right = orbit.camera_axes(*free)[0]
+        require(abs(orbit.dot(free_right, world_up)) > 1e-3, '未锁定时同样操作会歪（对照）')
+
+    # Spin direction on screen does not depend on which way the world axis points.
+    eye, target, up = (0.0, -50.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+    a = orbit.turn(eye, target, up, (0, 1, 0), 0.1, target, (0.0, 0.0, 1.0))
+    b = orbit.turn(eye, target, up, (0, 1, 0), 0.1, target, (0.0, 0.0, -1.0))
+    require(near(a[0], b[0]), '竖直轴取正取反时左右转方向一致')
+
+
+def retarget_keeps_view():
+    eye, target = (0.0, -50.0, 10.0), (0.0, 0.0, 0.0)
+    surface = (3.0, -20.0, 4.0)
+    moved = orbit.retarget(eye, target, surface)
+    old_dir, new_dir = orbit.unit(orbit.sub(target, eye)), orbit.unit(orbit.sub(moved, eye))
+    require(near(old_dir, new_dir), '目标点沿视线移动，画面不变')
+    depth = orbit.dot(orbit.sub(surface, eye), old_dir)
+    require(abs(orbit.length(orbit.sub(moved, eye)) - depth) < 1e-9, '目标点移到所看表面的深度，缩放在表面附近减速')
+    require(orbit.retarget(eye, target, (0.0, -80.0, 10.0)) == target, '眼点后方的点不改目标')
+    require(orbit.retarget(eye, target, None) == target, '没有焦点时不改目标')
+
+
+def pivot_memory():
+    memory = orbit.PivotMemory()
+    require(not memory.usable(), '一开始没有保留的旋转中心')
+    memory.remember((1.0, 2.0, 3.0))
+    for _ in range(500):
+        memory.moved((0.0, 0.0, 0.0, 1.5, -2.0, 0.0), 0.016)
+    require(memory.usable() and memory.point == (1.0, 2.0, 3.0), '只旋转时一直保留同一个旋转中心')
+    memory.moved((0.5, 0.0, 0.0), 0.05)
+    require(memory.usable(), '平移不到 5% 屏高时仍保留')
+    memory.moved((0.5, 0.0, 0.0), 0.06)
+    require(not memory.usable(), '平移超过 5% 屏高后重新选点')
+    memory.remember((4.0, 5.0, 6.0))
+    memory.moved((0.0, 0.0, 1.0), 0.03)
+    require(not memory.usable() and memory.point == (4.0, 5.0, 6.0), '缩放超过约 5% 后重新选点')
+    memory.remember((float('nan'), 0.0, 0.0))
+    require(memory.point is None, '不保留无效点')
+    memory.remember((1.0, 1.0, 1.0))
+    memory.forget()
+    require(not memory.usable(), '视图命令或切换文档后清空')
+
+
 def visibility():
     require(orbit.inside_view([(0, 0), (800, 600), (400, 300)], 800, 600), '投影点都在视口内')
     require(not orbit.inside_view([(0, 0), (801, 10)], 800, 600), '有点超出视口')
@@ -97,11 +168,18 @@ def gesture_boundaries():
     tracker = orbit.GestureTracker()
     zero = (0,) * 6
     rotate = (0, 0, 0, 1, 0, 0)
-    require(tracker.observe(rotate) == (1, True), '开始旋转时更新手势代次')
-    require(tracker.observe(rotate) == (1, True), '持续旋转时保持手势代次')
-    require(tracker.observe(zero) == (1, False), '记录零输入，即使界面帧被合并')
-    require(tracker.observe(rotate) == (2, True), '快速再次旋转时产生新手势')
-    require(orbit.GestureTracker().observe(rotate) == (1, True), '新会话重新开始手势跟踪')
+    require(tracker.observe(rotate) == (1, True, 1, True), '开始旋转时更新手势代次')
+    require(tracker.observe(rotate) == (1, True, 1, True), '持续旋转时保持手势代次')
+    require(tracker.observe(zero) == (1, False, 1, False), '记录零输入，即使界面帧被合并')
+    require(tracker.observe(rotate) == (2, True, 2, True), '快速再次旋转时产生新手势')
+    require(orbit.GestureTracker().observe(rotate) == (1, True, 1, True), '新会话重新开始手势跟踪')
+    tracker = orbit.GestureTracker()
+    pan, zoom = (1, 0, 0, 0, 0, 0), (0, 0, 1, 0, 0, 0)
+    require(tracker.observe(pan) == (0, False, 1, True), '纯平移也开始整体手势')
+    require(tracker.observe(zoom) == (0, False, 1, True), '连续平移与缩放属于同一手势')
+    tracker.observe(zero)
+    require(tracker.observe(zoom) == (0, False, 2, True), '快速松开后缩放产生新手势')
+    require(tracker.observe(rotate) == (1, True, 2, True), '连续转向旋转只改变旋转代次')
 
 
 def projection_failure_keeps_box():
@@ -159,6 +237,92 @@ def projection_failure_keeps_box():
                 sys.modules[name] = value
 
 
+def dispatcher_gesture_boundaries():
+    core = types.ModuleType('adsk.core')
+    core.CustomEventHandler = core.DocumentEventHandler = type('Handler', (), {})
+    core.CameraTypes = types.SimpleNamespace(OrthographicCameraType=0)
+    adsk = types.ModuleType('adsk')
+    adsk.core = core
+    package = types.ModuleType('spacekat_dispatch_test')
+    package.__path__ = []
+    camera = types.ModuleType('spacekat_dispatch_test.camera')
+    calls = []
+    camera.find_pivot = lambda *args: (calls.append('pick') or ((1, 2, 3), 'model'))
+    camera.world_up = lambda app: (0, 0, 1)
+    camera.view_moved = lambda view: False
+    camera.on_screen = lambda view, point: True
+    camera.apply_view = lambda *args: False
+    modules = {'adsk': adsk, 'adsk.core': core, 'spacekat_dispatch_test': package,
+               'spacekat_dispatch_test.orbit': orbit, 'spacekat_dispatch_test.camera': camera}
+    saved = {name: sys.modules.get(name) for name in modules}
+    try:
+        sys.modules.update(modules)
+        path = os.path.join(os.path.dirname(_PATH), 'SpaceKatFusion.py')
+        spec = importlib.util.spec_from_file_location('spacekat_dispatch_test.dispatch', path)
+        dispatch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dispatch)
+        viewport = types.SimpleNamespace(camera=types.SimpleNamespace(cameraType=1), refresh=lambda: None)
+        dispatch._app = types.SimpleNamespace(activeViewport=viewport)
+        dispatch._foreground = lambda: True
+        dispatch._now = lambda: 100
+        dispatch._report = lambda message: None
+        pan, zoom, rotate = (1, 0, 0, 0, 0, 0), (0, 0, 1, 0, 0, 0), (0, 0, 0, 1, 0, 0)
+        current = [pan]
+        dispatch._latest_input = lambda now: (None, True, 100, current[0], 0, 0, 0)
+        handler = dispatch._InputHandler()
+
+        def deliver(rotation, rotating, motion, moving=True):
+            dispatch._frame = ([], 0, rotation, rotating, motion, moving)
+            handler.notify(None)
+
+        deliver(0, False, 1)
+        require(len(calls) == 0, '纯平移不拾取焦点')
+        current[0] = zoom
+        viewport.camera.cameraType = 0
+        deliver(0, False, 1)
+        require(len(calls) == 0, '正交缩放不拾取焦点')
+        viewport.camera.cameraType = 1
+        deliver(0, False, 1)
+        require(len(calls) == 1, '连续手势中加入透视缩放时拾取焦点')
+        dispatch._memory.moved(zoom, 0.06)
+        deliver(0, False, 2)
+        require(len(calls) == 2, '快速松开后再次缩放且超过阈值时重新选焦点')
+        current[0] = rotate
+        deliver(1, True, 3)
+        deliver(2, True, 4)
+        require(len(calls) == 2 and dispatch._pivot == (1, 2, 3), '仅旋转的快速松手继续复用旋转中心')
+        require(dispatch._vertical == (0, 0, 1), '不依赖缩放拾取即可获取旋转竖直轴')
+
+        dispatch._memory.forget()
+        def slow_pick(*args):
+            # The reader observes release and a new push while Fusion is picking.
+            dispatch._frame = ([], 0, 2, False, 6, True)
+            return (9, 9, 9), 'model'
+        dispatch.find_pivot = slow_pick
+        current[0] = zoom
+        deliver(2, False, 5)
+        require(dispatch._memory.point is None and dispatch._focus is None,
+                '缓慢拾取期间松开并再次推动时丢弃旧结果')
+        dispatch._memory.remember((1, 2, 3))
+        dispatch._foreground = lambda: False
+        deliver(2, False, 6)
+        require(dispatch._memory.point is None, '失去前台焦点后清除旋转中心')
+        dispatch._foreground = lambda: True
+        dispatch._memory.remember((1, 2, 3))
+        dispatch._epoch = 1
+        dispatch._frame = ([], 1, 0, False, 1, True)
+        dispatch.find_pivot = camera.find_pivot
+        handler.notify(None)
+        require(dispatch._memory.point == (1, 2, 3) and len(calls) == 3,
+                '发布端重连后重新拾取，不使用之前的旋转中心')
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value
+
+
 if __name__ == '__main__':
     orbit_keeps_pivot_on_screen()
     orbit_about_target_matches_previous_behaviour()
@@ -167,5 +331,10 @@ if __name__ == '__main__':
     visibility()
     gesture_boundaries()
     projection_failure_keeps_box()
+    dispatcher_gesture_boundaries()
+    turn_matches_free_rotation()
+    horizon_lock()
+    retarget_keeps_view()
+    pivot_memory()
     print('PASS: %d Fusion pivot and orbit checks' % _count)
     sys.exit(0)

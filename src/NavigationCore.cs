@@ -30,6 +30,7 @@ namespace SpaceKatMonitor
             new OneEuroFilter(), new OneEuroFilter(), new OneEuroFilter()
         };
         private readonly double[] _drift = new double[6];
+        private readonly double[] _device = new double[6];
         private readonly double[] _normalized = new double[6];
         private readonly double[] _filtered = new double[6];
         private readonly double[] _strength = new double[3];
@@ -84,10 +85,12 @@ namespace SpaceKatMonitor
                 double offset = raw[i] - _calibration.Center[i] - _drift[i];
                 double range = offset >= 0 ? _calibration.Positive[i] : _calibration.Negative[i];
                 double value = Clamp(offset / range, -1, 1);
-                if ((invertMask & (1 << i)) != 0) value = -value;
-                _normalized[i] = value;
+                _device[i] = value;
                 if (Math.Abs(value) >= band) resting = false;
             }
+            MapAxes(_device, feel.ThreeDxLayout, _normalized);
+            for (int i = 0; i < 6; i++)
+                if ((invertMask & (1 << i)) != 0) _normalized[i] = -_normalized[i];
 
             // Follow slow sensor drift only while every axis rests near center.
             if (resting && continuous && dt > 0 &&
@@ -101,6 +104,10 @@ namespace SpaceKatMonitor
                     _drift[i] = Clamp(_drift[i] + (raw[i] - _calibration.Center[i] - _drift[i]) * follow, -limit, limit);
                 }
             }
+
+            // Horizon lock drops roll before smoothing, so an unintended twist of the
+            // wrist neither tilts the horizon nor counts toward the rotation strength.
+            if (feel.LockHorizon) _normalized[5] = 0;
 
             double smoothing = Clamp(feel.Smoothing, 0, 1);
             double minCutoff = OneEuroFilter.MinimumCutoff(smoothing);
@@ -147,6 +154,35 @@ namespace SpaceKatMonitor
             }
         }
 
+        /// <summary>
+        /// Maps device axes to navigation axes. Device axes follow the SpaceMouse HID
+        /// convention: X right, Y toward the user, Z down, rotations right-handed about
+        /// those. Navigation axes: X/Y move the model right/up, Z zooms in, and Rx/Ry/Rz
+        /// turn the camera about the screen's right, up and toward-viewer axes (the model
+        /// appears to turn the opposite way).
+        ///
+        /// The 3DxWare layout is object mode: the model follows the cap. Push right moves
+        /// it right, lift moves it up, pull toward you zooms in, tilting the cap forward
+        /// tips the model's top away, twisting clockwise (seen from above) spins it
+        /// clockwise, and pressing the right side down rolls it clockwise.
+        /// The legacy layout passes device axes straight through (lift zooms).
+        /// </summary>
+        internal static void MapAxes(double[] device, bool threeDxLayout, double[] navigation)
+        {
+            if (!threeDxLayout)
+            {
+                Array.Copy(device, navigation, 6);
+                return;
+            }
+            double x = device[0], y = device[1], z = device[2], rx = device[3], ry = device[4], rz = device[5];
+            navigation[0] = x;
+            navigation[1] = -z;
+            navigation[2] = y;
+            navigation[3] = -rx;
+            navigation[4] = rz;
+            navigation[5] = -ry;
+        }
+
         private static double Length(double[] values, int[] axes)
         {
             double sum = 0;
@@ -167,17 +203,29 @@ namespace SpaceKatMonitor
 
     }
 
-    /// <summary>Feel settings shared by all navigation targets. Each value is 0–1.</summary>
+    /// <summary>
+    /// Feel settings shared by all navigation targets. Curve, Smoothing and CrossTalk are 0–1.
+    /// The axis layout and horizon lock are opt-in.
+    /// </summary>
     internal sealed class NavigationFeel
     {
         internal const string FileName = "navigation-feel.txt";
         internal const double DefaultCurve = .5, DefaultSmoothing = OneEuroFilter.DefaultSmoothing / 100.0, DefaultCrossTalk = .5;
         internal double Curve = DefaultCurve, Smoothing = DefaultSmoothing, CrossTalk = DefaultCrossTalk;
 
+        /// <summary>3DxWare object-mode axis layout: pull toward you zooms, lift pans up. See NavigationCore.MapAxes.</summary>
+        internal bool ThreeDxLayout;
+
+        /// <summary>No roll; adapters spin about the world's vertical axis so the horizon stays level.</summary>
+        internal bool LockHorizon;
+
         internal string Serialize()
         {
-            return String.Format(CultureInfo.InvariantCulture, "{0},{1},{2}",
+            string feel = String.Format(CultureInfo.InvariantCulture, "{0},{1},{2}",
                 Percent(Curve), Percent(Smoothing), Percent(CrossTalk));
+            if (!ThreeDxLayout && !LockHorizon) return feel;
+            return String.Format(CultureInfo.InvariantCulture, "{0},{1},{2}",
+                feel, ThreeDxLayout ? 1 : 0, LockHorizon ? 1 : 0);
         }
 
         internal static bool TryParse(string text, out NavigationFeel feel)
@@ -185,11 +233,22 @@ namespace SpaceKatMonitor
             feel = null;
             if (text == null) return false;
             string[] fields = text.Trim().Split(',');
-            int curve, smoothing, crossTalk;
-            if (fields.Length != 3 || !TryPercent(fields[0], out curve) || !TryPercent(fields[1], out smoothing) ||
-                !TryPercent(fields[2], out crossTalk)) return false;
-            feel = new NavigationFeel { Curve = curve / 100.0, Smoothing = smoothing / 100.0, CrossTalk = crossTalk / 100.0 };
+            int curve, smoothing, crossTalk, layout = 0, lockHorizon = 0;
+            if ((fields.Length != 3 && fields.Length != 5) || !TryPercent(fields[0], out curve) ||
+                !TryPercent(fields[1], out smoothing) || !TryPercent(fields[2], out crossTalk)) return false;
+            if (fields.Length == 5 && (!TryFlag(fields[3], out layout) || !TryFlag(fields[4], out lockHorizon))) return false;
+            feel = new NavigationFeel
+            {
+                Curve = curve / 100.0, Smoothing = smoothing / 100.0, CrossTalk = crossTalk / 100.0,
+                ThreeDxLayout = layout == 1, LockHorizon = lockHorizon == 1
+            };
             return true;
+        }
+
+        private static bool TryFlag(string text, out int value)
+        {
+            return Int32.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) &&
+                (value == 0 || value == 1);
         }
 
         private static int Percent(double value) { return (int)Math.Round(NavigationCore.Clamp(value, 0, 1) * 100); }
