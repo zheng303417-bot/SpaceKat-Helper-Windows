@@ -9,12 +9,10 @@ namespace SpaceKatMonitor
 {
     internal static class ConfigurationProfiles
     {
-        internal const string SimulationSmoothingFile = "simulation-smoothing.txt";
         internal static readonly string[] Names =
         {
             "stick-settings.txt", "wheel-settings.txt", "mouse-settings.txt", "button-mapping.txt",
-            "button-actions.txt", "gamepad-button-actions.txt", "theme-settings.txt", ButtonLayout.FileName,
-            JoystickSettings.PreviewSizeFile, SimulationSmoothingFile
+            "button-actions.txt", "gamepad-button-actions.txt", "theme-settings.txt", ButtonLayout.FileName, JoystickSettings.PreviewSizeFile
         };
         private const int MaxTextLength = 8192;
 
@@ -39,17 +37,6 @@ namespace SpaceKatMonitor
             return true;
         }
 
-        internal static bool TryParseSimulationSmoothing(string text, out int mouse, out int stick)
-        {
-            mouse = stick = 0;
-            if (text == null) return false;
-            string[] fields = text.Trim().Split(',');
-            return fields.Length == 2 &&
-                Int32.TryParse(fields[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out mouse) &&
-                Int32.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out stick) &&
-                mouse >= 0 && mouse <= 100 && stick >= 0 && stick <= 100;
-        }
-
         internal static bool TryParseMouseActions(string text, out MouseButtonAction[] actions)
         {
             string[] fields = text.Trim().Split(',');
@@ -70,9 +57,6 @@ namespace SpaceKatMonitor
                 case JoystickSettings.PreviewSizeFile:
                     int previewSize;
                     return JoystickSettings.TryParsePreviewSize(text, out previewSize);
-                case SimulationSmoothingFile:
-                    int mouseSmoothing, stickSmoothing;
-                    return TryParseSimulationSmoothing(text, out mouseSmoothing, out stickSmoothing);
                 case "wheel-settings.txt":
                     MouseWheelSettings wheel;
                     return MouseWheelSettings.TryParse(text, out wheel);

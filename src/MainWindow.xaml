@@ -1086,7 +1086,7 @@
                   </StackPanel>
                 </DockPanel>
                 <Grid Margin="0,22,0,0">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <StackPanel>
                     <TextBlock x:Name="MouseSpeedText" Text="速度 900" Style="{StaticResource FieldLabel}"/>
                     <Slider x:Name="MouseSpeedSlider" Minimum="100" Maximum="2400" Value="900" TickFrequency="50" IsSnapToTickEnabled="True" ToolTip="偏移越大，移动越快；此处调整整体速度。Windows 指针速度也会影响最终速度。"/>
@@ -1095,12 +1095,7 @@
                     <TextBlock x:Name="MouseDeadZoneText" Text="死区 16" Style="{StaticResource FieldLabel}"/>
                     <Slider x:Name="MouseDeadZoneSlider" Minimum="0" Maximum="100" Value="16" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip="绝对值不超过死区的 X、Y 输入不移动光标，可用来抑制回中漂移。"/>
                   </StackPanel>
-                  <StackPanel Grid.Column="4">
-                    <TextBlock x:Name="MouseSmoothingText" Text="平滑度 40" Style="{StaticResource FieldLabel}"/>
-                    <Slider x:Name="MouseSmoothing" Minimum="0" Maximum="100" Value="40" TickFrequency="1" IsSnapToTickEnabled="True"
-                            AutomationProperties.Name="鼠标模拟平滑度" ToolTip="平滑光标与滚轮的小幅输入。设为 0 关闭，回中时立即停止。"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,2">
+                  <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,2">
                     <CheckBox x:Name="MouseInvertX" Content="反转 X" IsChecked="True" Margin="0,0,18,0"/>
                     <CheckBox x:Name="MouseInvertY" Content="反转 Y" IsChecked="True"/>
                   </StackPanel>
@@ -1197,19 +1192,11 @@
                   <Button x:Name="StickToggleButton" Grid.Column="2" Content="开启摇杆模拟" Style="{StaticResource PrimaryButton}"/>
                 </Grid>
                 <TextBlock x:Name="StickStatusText" Text="已关闭 · 右摇杆回中" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
-                <Grid Margin="0,12,0,0">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-                  <DockPanel VerticalAlignment="Center">
-                    <CheckBox x:Name="StickDominantAxis" DockPanel.Dock="Left" Content="主导轴过滤" IsChecked="True" Margin="0,0,14,0" VerticalAlignment="Center"
-                              ToolTip="转向和 Z 缩放每次只响应一组，松手回中后重新判断。"/>
-                    <TextBlock x:Name="StickDominantStatus" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                  </DockPanel>
-                  <StackPanel Grid.Column="2">
-                    <TextBlock x:Name="StickSmoothingText" Text="平滑度 40" Style="{StaticResource FieldLabel}"/>
-                    <Slider x:Name="StickSmoothing" Minimum="0" Maximum="100" Value="40" TickFrequency="1" IsSnapToTickEnabled="True"
-                            AutomationProperties.Name="摇杆模拟平滑度" ToolTip="平滑右摇杆与缩放的小幅输入。设为 0 关闭，回中时立即归零。"/>
-                  </StackPanel>
-                </Grid>
+                <DockPanel Margin="0,12,0,0">
+                  <CheckBox x:Name="StickDominantAxis" DockPanel.Dock="Left" Content="主导轴过滤" IsChecked="True" Margin="0,0,14,0" VerticalAlignment="Center"
+                            ToolTip="转向和 Z 缩放每次只响应一组，松手回中后重新判断。"/>
+                  <TextBlock x:Name="StickDominantStatus" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                </DockPanel>
               </StackPanel>
             </ContentControl>
 

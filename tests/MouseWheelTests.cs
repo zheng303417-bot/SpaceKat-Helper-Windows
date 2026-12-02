@@ -13,7 +13,6 @@ namespace SpaceKatMonitor
             MappingChecks(ref count);
             TimingChecks(ref count);
             ConfigurationChecks(ref count);
-            SmoothingChecks(ref count);
             OutputChecks(ref count);
             return "PASS: " + count + " Z-axis wheel model and output checks (fake desktop backend)\r\n" +
                 "Independent up/down force, speed and dead zones; inversion, calibration and whole detents\r\n" +
@@ -172,30 +171,6 @@ namespace SpaceKatMonitor
             m.Update(512, 0); m.Reset();
             Check(m.Input == 0 && m.Center == 42 && m.Invert && m.UpGain == 2 && m.DownSpeed == 15
                 && m.Enabled && m.Step(10) == 0, ref count);
-        }
-
-        private static void SmoothingChecks(ref int count)
-        {
-            foreach (int smoothing in new[] { 40, 100 })
-            {
-                MouseWheelModel m = Linear(); m.Smoothing = smoothing;
-                m.Update(128, 0);
-                double low = m.Input;
-                m.Update(512, .01);
-                Check(m.Input > low && m.Input < 1, ref count);
-                double held = m.Input;
-                m.Step(.01); m.Step(.05);
-                Check(m.Input == held, ref count);
-                m.Update(-512, .06); Check(m.Input == -1, ref count);
-                m.Update(0, .07); Check(m.Input == 0, ref count);
-                m.Update(128, .08); Check(Near(m.Input, low), ref count);
-                m.Update(512, .5); Check(m.Input == 1, ref count);
-                m.Update(128, .51); Check(m.Input > low, ref count);
-                m.UpGain = 2; Check(m.Input == 0, ref count);
-                m.Update(128, .52); Check(Near(m.Input, Math.Pow(.5, 1.5)), ref count);
-                m.Smoothing = -1; Check(m.Smoothing == 0 && m.Input == 0, ref count);
-                m.Smoothing = 101; Check(m.Smoothing == 100, ref count);
-            }
         }
 
         private static void OutputChecks(ref int count)

@@ -22,22 +22,6 @@ namespace SpaceKatMonitor
             _ready = true;
         }
 
-        // Simulation dead zones and direction changes take effect on the input report.
-        internal double FilterMotion(double value, double elapsedSeconds, int smoothing)
-        {
-            if (value == 0)
-            {
-                Clear();
-                return 0;
-            }
-            if (smoothing == 0 || (_ready && value * _value < 0))
-            {
-                Reset(value);
-                return value;
-            }
-            return Filter(value, elapsedSeconds, MinimumCutoff(smoothing / 100.0));
-        }
-
         internal double Filter(double value, double dt, double minCutoff)
         {
             if (!_ready)

@@ -285,7 +285,6 @@ namespace SpaceKatMonitor
             };
             _copyButton.Click += CopySnapshot;
             InitializeJoystick();
-            InitializeSimulationSmoothing();
             InitializeNavigation();
             InitializeSettings();
             InitializeButtonLayout();
@@ -1491,7 +1490,6 @@ namespace SpaceKatMonitor
             SaveMouseSettings();
             SaveMouseActions();
             SaveWheelSettings();
-            SaveSimulationSmoothing();
             if (_mouseOutput != null) _mouseOutput.Dispose();
             _timer.Stop();
             if (_input != null)

@@ -24,10 +24,6 @@ namespace SpaceKatMonitor
         private double fieldOfViewDegrees = DefaultFieldOfViewDegrees;
         private readonly short[] centers = new short[6];
         private readonly DominantAxisFilter dominantAxisFilter = new DominantAxisFilter();
-        private readonly OneEuroFilter stickXFilter = new OneEuroFilter();
-        private readonly OneEuroFilter stickYFilter = new OneEuroFilter();
-        private readonly OneEuroFilter zoomFilter = new OneEuroFilter();
-        private int smoothing;
         private bool dominantAxisEnabled;
         private bool hasSample;
         private double lastSample = Double.NaN, lastStep = Double.NaN;
@@ -40,17 +36,6 @@ namespace SpaceKatMonitor
         public double GainY { get { return gainY; } set { gainY = Bound(value, 0, 4, 1); ClearInput(); } }
         public double DeadZone { get { return deadZone; } set { deadZone = Bound(value, 0, 0.95, 0.08); ClearInput(); } }
         public double Gamma { get { return gamma; } set { gamma = Bound(value, 0.25, 4, 1.5); ClearInput(); } }
-        public int Smoothing
-        {
-            get { return smoothing; }
-            set
-            {
-                int next = Math.Max(0, Math.Min(100, value));
-                if (smoothing == next) return;
-                smoothing = next;
-                ClearInput();
-            }
-        }
         public bool ZoomEnabled { get { return zoomEnabled; } set { if (zoomEnabled == value) return; zoomEnabled = value; ClearZoomInput(); } }
         public bool ZoomInvert { get { return zoomInvert; } set { if (zoomInvert == value) return; zoomInvert = value; ClearZoomInput(); } }
         public double ZoomInGain { get { return zoomInGain; } set { double next = Bound(value, 0.1, 3, 1); if (zoomInGain == next) return; zoomInGain = next; ClearZoomInput(); } }
@@ -102,7 +87,6 @@ namespace SpaceKatMonitor
                 return;
             }
             Step(now);
-            double sampleElapsed = hasSample ? now - lastSample : 0;
             double x = Clamp((axes[sourceX] - (double)centers[sourceX]) / 512 * gainX, -1, 1);
             double y = Clamp((axes[sourceY] - (double)centers[sourceY]) / 512 * gainY, -1, 1);
             if (invertX) x = -x;
@@ -141,15 +125,6 @@ namespace SpaceKatMonitor
                 if (group != DominantAxisGroup.Movement) StickX = StickY = 0;
                 if (group != DominantAxisGroup.Z) ZoomInput = 0;
             }
-            StickX = stickXFilter.FilterMotion(StickX, sampleElapsed, smoothing);
-            StickY = stickYFilter.FilterMotion(StickY, sampleElapsed, smoothing);
-            double filteredRadius = Math.Sqrt(StickX * StickX + StickY * StickY);
-            if (filteredRadius > 1)
-            {
-                StickX /= filteredRadius;
-                StickY /= filteredRadius;
-            }
-            ZoomInput = zoomFilter.FilterMotion(ZoomInput, sampleElapsed, smoothing);
             lastSample = now;
             hasSample = true;
             HasData = IsFresh = true;
@@ -176,7 +151,6 @@ namespace SpaceKatMonitor
             {
                 hasSample = false;
                 StickX = StickY = 0;
-                stickXFilter.Clear(); stickYFilter.Clear();
                 ClearZoomInput();
                 return;
             }
@@ -219,13 +193,11 @@ namespace SpaceKatMonitor
             hasSample = IsFresh = false;
             lastSample = lastStep = Double.NaN;
             StickX = StickY = 0;
-            stickXFilter.Clear(); stickYFilter.Clear();
             ClearZoomInput();
         }
         private void ClearZoomInput()
         {
             ZoomInput = 0;
-            zoomFilter.Clear();
             dominantAxisFilter.Reset();
         }
         private double AxisStrength(short[] axes, int index)
