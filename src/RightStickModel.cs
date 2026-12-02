@@ -15,9 +15,10 @@ namespace SpaceKatMonitor
         public const double MaximumFieldOfViewDegrees = 100;
         public const double ZoomSpeedDegrees = 60;
         internal const double MaximumZoomSpeed = 4;
+        internal const double MaximumUpwardGain = 3;
         private int sourceX = 5, sourceY = 3;
         private bool invertX, invertY = true;
-        private double gainX = 1, gainY = 1, deadZone = 0.08, gamma = 1.5;
+        private double gainX = 1, gainY = 1, upwardGain = 1, deadZone = 0.08, gamma = 1.5;
         private bool zoomEnabled = true, zoomInvert;
         private double zoomInGain = 1, zoomOutGain = 1, zoomInDeadZone = 0.08, zoomOutDeadZone = 0.08;
         private double zoomInSpeed = 0.5, zoomOutSpeed = 0.5;
@@ -34,6 +35,7 @@ namespace SpaceKatMonitor
         public bool InvertY { get { return invertY; } set { invertY = value; ClearInput(); } }
         public double GainX { get { return gainX; } set { gainX = Bound(value, 0, 4, 1); ClearInput(); } }
         public double GainY { get { return gainY; } set { gainY = Bound(value, 0, 4, 1); ClearInput(); } }
+        public double UpwardGain { get { return upwardGain; } set { upwardGain = Bound(value, 1, MaximumUpwardGain, 1); ClearInput(); } }
         public double DeadZone { get { return deadZone; } set { deadZone = Bound(value, 0, 0.95, 0.08); ClearInput(); } }
         public double Gamma { get { return gamma; } set { gamma = Bound(value, 0.25, 4, 1.5); ClearInput(); } }
         public bool ZoomEnabled { get { return zoomEnabled; } set { if (zoomEnabled == value) return; zoomEnabled = value; ClearZoomInput(); } }
@@ -88,9 +90,11 @@ namespace SpaceKatMonitor
             }
             Step(now);
             double x = Clamp((axes[sourceX] - (double)centers[sourceX]) / 512 * gainX, -1, 1);
-            double y = Clamp((axes[sourceY] - (double)centers[sourceY]) / 512 * gainY, -1, 1);
+            double y = (axes[sourceY] - (double)centers[sourceY]) / 512 * gainY;
             if (invertX) x = -x;
             if (invertY) y = -y;
+            if (y > 0) y *= upwardGain;
+            y = Clamp(y, -1, 1);
             double radius = Math.Sqrt(x * x + y * y);
             if (radius <= deadZone || radius == 0)
                 StickX = StickY = 0;

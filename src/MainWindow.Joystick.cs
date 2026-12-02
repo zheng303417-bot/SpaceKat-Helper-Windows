@@ -23,10 +23,10 @@ namespace SpaceKatMonitor
         private Grid _joystickPage;
         private Button _joystickNav, _stickToggle;
         private TextBlock _stickStatus, _stickValues, _stickIntegers, _stickCameraText, _stickCenterText;
-        private TextBlock _stickGainXText, _stickGainYText, _stickDeadZoneText, _stickGammaText;
+        private TextBlock _stickGainXText, _stickGainYText, _stickUpwardGainText, _stickDeadZoneText, _stickGammaText;
         private ComboBox _stickSourceX, _stickSourceY, _stickOutputMode, _stickToggleKey;
         private CheckBox _stickInvertX, _stickInvertY;
-        private Slider _stickGainX, _stickGainY, _stickDeadZone, _stickGamma;
+        private Slider _stickGainX, _stickGainY, _stickUpwardGain, _stickDeadZone, _stickGamma;
         private CheckBox _zoomEnabled, _zoomInvert, _stickDominantAxis;
         private Slider _zoomInGain, _zoomOutGain, _zoomInSpeed, _zoomOutSpeed, _zoomInDeadZone, _zoomOutDeadZone;
         private TextBlock _zoomInGainText, _zoomOutGainText, _zoomInSpeedText, _zoomOutSpeedText;
@@ -64,10 +64,12 @@ namespace SpaceKatMonitor
             _stickInvertY = Find<CheckBox>("StickInvertY");
             _stickGainX = Find<Slider>("StickGainX");
             _stickGainY = Find<Slider>("StickGainY");
+            _stickUpwardGain = Find<Slider>("StickUpwardGain");
             _stickDeadZone = Find<Slider>("StickDeadZone");
             _stickGamma = Find<Slider>("StickGamma");
             _stickGainXText = Find<TextBlock>("StickGainXText");
             _stickGainYText = Find<TextBlock>("StickGainYText");
+            _stickUpwardGainText = Find<TextBlock>("StickUpwardGainText");
             _stickDeadZoneText = Find<TextBlock>("StickDeadZoneText");
             _stickGammaText = Find<TextBlock>("StickGammaText");
             _zoomEnabled = Find<CheckBox>("ZoomEnabled");
@@ -121,7 +123,7 @@ namespace SpaceKatMonitor
             _stickPreviewSize.ValueChanged += delegate { StickPreviewSizeChanged(); };
             foreach (ComboBox combo in new[] { _stickSourceX, _stickSourceY, _stickOutputMode, _stickToggleKey })
                 combo.SelectionChanged += delegate { JoystickSettingsChanged(); };
-            foreach (Slider slider in new[] { _stickGainX, _stickGainY, _stickDeadZone, _stickGamma })
+            foreach (Slider slider in new[] { _stickGainX, _stickGainY, _stickUpwardGain, _stickDeadZone, _stickGamma })
                 slider.ValueChanged += delegate { JoystickSettingsChanged(); };
             _stickInvertX.Click += delegate { JoystickSettingsChanged(); };
             _stickInvertY.Click += delegate { JoystickSettingsChanged(); };
@@ -207,6 +209,7 @@ namespace SpaceKatMonitor
             _joystick.InvertY = _stickInvertY.IsChecked == true;
             _joystick.GainX = _stickGainX.Value;
             _joystick.GainY = _stickGainY.Value;
+            _joystick.UpwardGain = _stickUpwardGain.Value;
             _joystick.DeadZone = _stickDeadZone.Value;
             _joystick.Gamma = _stickGamma.Value;
         }
@@ -460,6 +463,7 @@ namespace SpaceKatMonitor
             _stickCameraText.Text = "偏航 " + _joystick.YawDegrees.ToString("0.0", CultureInfo.InvariantCulture) + "°   ·   俯仰 " + _joystick.PitchDegrees.ToString("0.0", CultureInfo.InvariantCulture) + "°   ·   视野 " + _joystick.FieldOfViewDegrees.ToString("0.0", CultureInfo.InvariantCulture) + "°";
             _stickGainXText.Text = "X 增益 " + _joystick.GainX.ToString("0.0", CultureInfo.InvariantCulture);
             _stickGainYText.Text = "Y 增益 " + _joystick.GainY.ToString("0.0", CultureInfo.InvariantCulture);
+            _stickUpwardGainText.Text = "向上补偿 " + _joystick.UpwardGain.ToString("0.0", CultureInfo.InvariantCulture) + "×";
             _stickDeadZoneText.Text = "径向死区 " + _joystick.DeadZone.ToString("0.00", CultureInfo.InvariantCulture);
             _stickGammaText.Text = "响应曲线 " + _joystick.Gamma.ToString("0.0", CultureInfo.InvariantCulture);
             short[] centers = _joystick.Centers;
@@ -499,6 +503,7 @@ namespace SpaceKatMonitor
                 _stickSourceX.SelectedIndex = s.SourceX; _stickSourceY.SelectedIndex = s.SourceY;
                 _stickInvertX.IsChecked = s.InvertX; _stickInvertY.IsChecked = s.InvertY;
                 _stickGainX.Value = s.GainX; _stickGainY.Value = s.GainY;
+                _stickUpwardGain.Value = s.UpwardGain;
                 _stickDeadZone.Value = s.DeadZone; _stickGamma.Value = s.Gamma;
                 _stickOutputMode.SelectedIndex = s.OutputMode; _stickToggleKey.SelectedValue = s.ToggleKey;
                 _zoomEnabled.IsChecked = s.ZoomEnabled; _zoomInvert.IsChecked = s.ZoomInvert;
@@ -517,7 +522,8 @@ namespace SpaceKatMonitor
             JoystickSettings s = new JoystickSettings {
                 SourceX = _joystick.SourceX, SourceY = _joystick.SourceY,
                 InvertX = _joystick.InvertX, InvertY = _joystick.InvertY,
-                GainX = _joystick.GainX, GainY = _joystick.GainY, DeadZone = _joystick.DeadZone, Gamma = _joystick.Gamma,
+                GainX = _joystick.GainX, GainY = _joystick.GainY, UpwardGain = _joystick.UpwardGain,
+                DeadZone = _joystick.DeadZone, Gamma = _joystick.Gamma,
                 OutputMode = _stickOutputMode.SelectedIndex, ToggleKey = StickToggleKey, Centers = _joystick.Centers,
                 ZoomEnabled = _joystick.ZoomEnabled, ZoomInvert = _joystick.ZoomInvert,
                 DominantAxisEnabled = _joystick.DominantAxisEnabled,

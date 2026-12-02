@@ -25,6 +25,13 @@ namespace SpaceKatMonitor
                 && s.ZoomInGain == 2.3 && s.ZoomOutGain == 2.3 && s.ZoomInDeadZone == .12
                 && s.ZoomOutDeadZone == .12 && s.ZoomInSpeed == .35 && s.ZoomOutSpeed == .35, ref count);
             Check(JoystickSettings.TryParse(" \r\n" + saved + "\r\n", out s), ref count);
+            Check(s.UpwardGain == 1, ref count);
+            s.UpwardGain = 2.1;
+            string boosted = s.Serialize();
+            Check(boosted == saved + ",2.1" && JoystickSettings.TryParse(boosted, out s)
+                && s.UpwardGain == 2.1 && s.GainY == .8 && !s.DominantAxisEnabled, ref count);
+            Check(!JoystickSettings.TryParse(saved + ",0.9", out s) &&
+                !JoystickSettings.TryParse(saved + ",3.1", out s), ref count);
             foreach (string suffix in new[] { "True,False,0.1,0,0.05", "True,True,3,0.4,1" })
                 Check(JoystickSettings.TryParse(legacy + "," + suffix, out s), ref count);
             foreach (string suffix in new[] {

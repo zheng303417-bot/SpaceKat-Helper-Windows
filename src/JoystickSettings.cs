@@ -10,7 +10,7 @@ namespace SpaceKatMonitor
 
         public int SourceX = 5, SourceY = 3, OutputMode = 1, ToggleKey;
         public bool InvertX, InvertY = true, ZoomEnabled = true, ZoomInvert, DominantAxisEnabled = true;
-        public double GainX = 1, GainY = 1, DeadZone = .08, Gamma = 1.5;
+        public double GainX = 1, GainY = 1, UpwardGain = 1, DeadZone = .08, Gamma = 1.5;
         public double ZoomInGain = 1, ZoomOutGain = 1, ZoomInDeadZone = .08, ZoomOutDeadZone = .08;
         public double ZoomInSpeed = .5, ZoomOutSpeed = .5;
         public double ZoomGain { get { return ZoomInGain; } set { ZoomInGain = ZoomOutGain = value; } }
@@ -23,7 +23,7 @@ namespace SpaceKatMonitor
             result = null;
             if (String.IsNullOrWhiteSpace(text)) return false;
             string[] p = text.Trim().Split(',');
-            if (p.Length != 16 && p.Length != 21 && p.Length != 23 && p.Length != 24 && p.Length != 25) return false;
+            if (p.Length != 16 && p.Length != 21 && p.Length != 23 && p.Length != 24 && p.Length != 25 && p.Length != 26) return false;
             JoystickSettings s = new JoystickSettings();
             if (!Integer(p[0], 0, 5, out s.SourceX) || !Integer(p[1], 0, 5, out s.SourceY)
                 || !Boolean.TryParse(p[2], out s.InvertX) || !Boolean.TryParse(p[3], out s.InvertY)
@@ -52,14 +52,15 @@ namespace SpaceKatMonitor
                 if (!Number(p[23], 0, .4, out s.ZoomOutDeadZone)) return false;
             }
             else s.ZoomOutDeadZone = s.ZoomInDeadZone;
-            if (p.Length == 25 && !Boolean.TryParse(p[24], out s.DominantAxisEnabled)) return false;
+            if (p.Length >= 25 && !Boolean.TryParse(p[24], out s.DominantAxisEnabled)) return false;
+            if (p.Length == 26 && !Number(p[25], 1, RightStickModel.MaximumUpwardGain, out s.UpwardGain)) return false;
             result = s;
             return true;
         }
 
         public string Serialize()
         {
-            string[] p = new string[25];
+            string[] p = new string[UpwardGain == 1 ? 25 : 26];
             p[0] = SourceX.ToString(CultureInfo.InvariantCulture); p[1] = SourceY.ToString(CultureInfo.InvariantCulture);
             p[2] = InvertX.ToString(); p[3] = InvertY.ToString();
             p[4] = GainX.ToString(CultureInfo.InvariantCulture); p[5] = GainY.ToString(CultureInfo.InvariantCulture);
@@ -74,6 +75,7 @@ namespace SpaceKatMonitor
             p[22] = ZoomOutSpeed.ToString(CultureInfo.InvariantCulture);
             p[23] = ZoomOutDeadZone.ToString(CultureInfo.InvariantCulture);
             p[24] = DominantAxisEnabled.ToString();
+            if (p.Length == 26) p[25] = UpwardGain.ToString(CultureInfo.InvariantCulture);
             return String.Join(",", p);
         }
 

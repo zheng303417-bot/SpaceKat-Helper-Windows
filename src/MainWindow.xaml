@@ -1317,6 +1317,9 @@
                       <CheckBox x:Name="StickInvertY" Content="反转 Y" IsChecked="True" Margin="0,12,0,0"/>
                       <TextBlock x:Name="StickGainYText" Text="Y 增益 1.0" Style="{StaticResource FieldLabel}" Margin="0,16,0,7"/>
                       <Slider x:Name="StickGainY" Minimum="0.1" Maximum="3" Value="1" TickFrequency="0.1" IsSnapToTickEnabled="True"/>
+                      <TextBlock x:Name="StickUpwardGainText" Text="向上补偿 1.0×" Style="{StaticResource FieldLabel}" Margin="0,12,0,7"/>
+                      <Slider x:Name="StickUpwardGain" Minimum="1" Maximum="3" Value="1" TickFrequency="0.1" IsSnapToTickEnabled="True"
+                              AutomationProperties.Name="右摇杆向上补偿" ToolTip="调节虚拟右摇杆向上的响应，1.0× 为原始手感。"/>
                     </StackPanel>
                   </Border>
                 </Grid>

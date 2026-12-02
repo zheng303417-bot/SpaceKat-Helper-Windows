@@ -72,6 +72,25 @@ namespace SpaceKatMonitor
             m.Update(Axes(3, 256), .01);
             Check(Near(m.StickY, .25), ref count);
 
+            m = Linear(); m.UpwardGain = 2; m.Enable();
+            m.Update(Axes(3, 128), 0);
+            Check(Near(m.StickY, .5), ref count);
+            m.Update(Axes(3, -128), .01);
+            Check(Near(m.StickY, -.25), ref count);
+            m.Update(Axes(5, 128), .02);
+            Check(Near(m.StickX, .25) && m.StickY == 0, ref count);
+            m.InvertY = true;
+            m.Update(Axes(3, -128), .03);
+            Check(Near(m.StickY, .5), ref count);
+            m.Update(Axes(3, 128), .04);
+            Check(Near(m.StickY, -.25), ref count);
+            m.Update(Axes(3, -512), .05);
+            Check(m.OutputY == Int16.MaxValue, ref count);
+            m.Update(new short[6], .06);
+            Check(Zero(m), ref count);
+            m.UpwardGain = Double.NaN;
+            Check(m.UpwardGain == 1, ref count);
+
             // Centres are copied, cover all six sources and survive enable.
             m = Linear(); short[] center = { 10, 20, 30, 40, 50, 60 };
             m.Calibrate(center); center[5] = 0; m.Enable();
